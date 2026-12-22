@@ -13,8 +13,8 @@ set -euo pipefail
 EPOCHS="${1:-40}"
 BATCH_SIZE="${2:-128}"
 SEED="${SEED:-42}"
-ZONE="${ZONE:-us-west1-a}"
-INSTANCE="${INSTANCE:-gaussian-stfa-l4}"
+ZONE="${ZONE:-$(curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/zone | awk -F/ '{print $NF}')}"
+INSTANCE="${INSTANCE:-$(curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/name)}"
 AUTO_SNAPSHOT_SHUTDOWN="${AUTO_SNAPSHOT_SHUTDOWN:-1}"
 
 REPO_DIR="/home/cjiayi461_gmail_com/Gaussian-STFA"
