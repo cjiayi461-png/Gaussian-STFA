@@ -104,8 +104,9 @@ class SpatialLocalMatcher(nn.Module):
         self.param_head = nn.Conv2d(ctx_hidden, 7, kernel_size=1)
         nn.init.zeros_(self.param_head.weight)
         nn.init.zeros_(self.param_head.bias)
-        # Initialize no_match_logit slightly negative so initial attention focuses on candidates
+        # Initialize cos(2*theta)=1 (smooth atan2 grad away from 0) and no_match_logit=-2
         with torch.no_grad():
+            self.param_head.bias[4] = 1.0
             self.param_head.bias[6] = -2.0
 
         # Residual fusion into original concatenated STFA channels (2 * channels)
@@ -347,12 +348,13 @@ class SpatialLocalMatcher(nn.Module):
         a = min_s + (max_s - min_s) * a_norm
         b = min_s + (max_s - min_s) * b_norm
 
-        # Angle via (cos 2*theta, sin 2*theta) -> smooth periodicity over [0, pi)
-        cos2t = raw_params[:, 4]
-        sin2t = raw_params[:, 5]
-        theta = 0.5 * torch.atan2(sin2t, cos2t + 1e-6)
+        # Angle via (cos 2*theta, sin 2*theta) in fp32 -> smooth periodicity over [0, pi)
+        cos2t = raw_params[:, 4].float()
+        sin2t = raw_params[:, 5].float()
+        eps_sign = torch.where(cos2t >= 0, cos2t.new_full((), 1e-4), cos2t.new_full((), -1e-4))
+        theta = 0.5 * torch.atan2(sin2t, cos2t + eps_sign)
 
-        no_match_logit = raw_params[:, 6]  # (B, H, W)
+        no_match_logit = raw_params[:, 6].float()  # (B, H, W)
 
         # Q, K, V
         q = self.q_proj(f_prev).permute(0, 2, 3, 1)  # (B, H, W, D)
@@ -368,18 +370,17 @@ class SpatialLocalMatcher(nn.Module):
                 k, v, coords_xy, mu_xy, pc_range
             )
 
-        # Appearance similarity: q_i^T k_j / sqrt(D)
-        sim = (q.unsqueeze(3) * k_cand).sum(dim=-1) / math.sqrt(self.attn_dim)  # (B, H, W, K2)
+        # Compute attention logits & softmax in fp32 for full AMP (fp16) stability
+        sim = (q.float().unsqueeze(3) * k_cand.float()).sum(dim=-1) / math.sqrt(self.attn_dim)
 
         if self.mode in ('gaussian', 'iso_gaussian', 'laplace', 'wendland'):
-            spatial_bias = self._compute_spatial_bias(x_cand, mu_xy, a, b, theta)
+            spatial_bias = self._compute_spatial_bias(x_cand, mu_xy, a, b, theta).float()
             logits = sim + spatial_bias
         else:
             logits = sim
 
         # Mask out-of-bounds candidates before softmax
-        neg_inf = torch.finfo(logits.dtype).min / 2.0
-        logits = logits.masked_fill(~valid_mask, neg_inf)
+        logits = logits.masked_fill(~valid_mask, -1e4)
 
         # Append no-match option (corresponds to zero vector)
         all_logits = torch.cat([logits, no_match_logit.unsqueeze(-1)], dim=-1)  # (B, H, W, K2+1)
@@ -388,15 +389,15 @@ class SpatialLocalMatcher(nn.Module):
         w_no_match = weights[..., -1]  # (B, H, W)
 
         # Weighted sum over real candidates only (no-match contributes zero vector)
-        matched = (w_cand.unsqueeze(-1) * v_cand).sum(dim=3)  # (B, H, W, C)
+        matched = (w_cand.unsqueeze(-1) * v_cand.float()).sum(dim=3).to(dtype)  # (B, H, W, C)
         matched = matched.permute(0, 3, 1, 2).contiguous()  # (B, C, H, W)
 
         # Expected relative offset from x_i in cell-normalized units
-        rel_xy = x_cand - coords_xy.view(1, H, W, 1, 2)  # (B, H, W, K2, 2)
+        rel_xy = x_cand.float() - coords_xy.float().view(1, H, W, 1, 2)  # (B, H, W, K2, 2)
         exp_rel_xy = (w_cand.unsqueeze(-1) * rel_xy).sum(dim=3)  # (B, H, W, 2)
         exp_rel_norm = torch.stack(
             [exp_rel_xy[..., 0] / cell_x, exp_rel_xy[..., 1] / cell_y], dim=1
-        )  # (B, 2, H, W)
+        ).to(dtype)  # (B, 2, H, W)
 
         # Compress [matched, matched - f_prev, exp_rel_norm] into residual on 2*C
         fusion_in = torch.cat([matched, matched - f_prev, exp_rel_norm], dim=1)
