@@ -184,6 +184,68 @@ def test_relative_box_label_inverse():
     print('[PASS] test_relative_box_label_inverse (max_err < 1e-4)')
 
 
+def test_end_to_end_voxelnet_gaussian_stfa_head(device):
+    """Verify full point-cloud -> VoxelNet -> GaussianSTFA -> SimpleHead -> RLELoss forward+backward."""
+    _vox_mod = _load_module_direct('models.voxelnet', os.path.join(REPO_ROOT, 'models', 'voxelnet.py'))
+    _rle_mod = _load_module_direct('models.rle_loss', os.path.join(REPO_ROOT, 'models', 'rle_loss.py'))
+    _head_mod = _load_module_direct('models.simple_head', os.path.join(REPO_ROOT, 'models', 'simple_head.py'))
+
+    pc_range = [-4.8, -4.8, -1.5, 4.8, 4.8, 1.5]
+    backbone = _vox_mod.VoxelNet(
+        point_cloud_range=pc_range,
+        voxel_size=[0.075, 0.075, 0.15],
+        grid_size=[21, 128, 128],
+        use_dense_fallback=True,
+    )
+    fuser = GaussianSTFA(point_cloud_range=pc_range, mode='gaussian')
+    head = _head_mod.SimpleHead()
+
+    # Replace SyncBatchNorm for single-device test
+    for m in (backbone, fuser, head):
+        for name, mod in list(m.named_modules()):
+            if isinstance(mod, torch.nn.SyncBatchNorm):
+                parent_name = '.'.join(name.split('.')[:-1])
+                child_name = name.split('.')[-1]
+                parent = m.get_submodule(parent_name) if parent_name else m
+                if m is head:
+                    bn = torch.nn.BatchNorm1d(mod.num_features, eps=mod.eps, momentum=mod.momentum)
+                elif isinstance(parent, _vox_mod.ConvReluBN3d):
+                    bn = torch.nn.BatchNorm3d(mod.num_features, eps=mod.eps, momentum=mod.momentum)
+                else:
+                    bn = torch.nn.BatchNorm2d(mod.num_features, eps=mod.eps, momentum=mod.momentum)
+                setattr(parent, child_name, bn)
+
+    backbone, fuser, head = backbone.to(device).train(), fuser.to(device).train(), head.to(device).train()
+
+    # Synthetic batch of 4 pairs of variable-length point clouds in pc_range
+    prev_pts = [
+        torch.empty(120, 3, device=device).uniform_(-4.0, 4.0) * torch.tensor([1.0, 1.0, 0.3], device=device)
+        for _ in range(4)
+    ]
+    this_pts = [
+        torch.empty(100, 3, device=device).uniform_(-4.0, 4.0) * torch.tensor([1.0, 1.0, 0.3], device=device)
+        for _ in range(4)
+    ]
+    gt_boxes = [
+        torch.tensor([0.5, -0.2, 0.0, 3.0], device=device),
+        torch.tensor([-0.3, 0.4, 0.05, -2.0], device=device),
+        torch.tensor([0.1, 0.1, -0.02, 1.5], device=device),
+        torch.tensor([-0.4, -0.3, 0.01, -4.0], device=device),
+    ]
+
+    with torch.amp.autocast(device_type=device.type, enabled=(device.type == 'cuda')):
+        stack_feats = backbone(prev_pts + this_pts)
+        assert stack_feats.shape == (8, 128, 16, 16), f'Bad VoxelNet shape: {stack_feats.shape}'
+        cat_feats = fuser(stack_feats)
+        results = head(cat_feats)
+        losses = head.loss(results, {'box_label': gt_boxes})
+        loss = losses['regression_loss']
+
+    loss.backward()
+    assert torch.isfinite(loss), f'Non-finite E2E loss: {loss}'
+    print(f'[PASS] end_to_end_voxelnet_gaussian_stfa_head (loss={loss.item():.4f})')
+
+
 if __name__ == '__main__':
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f'Running Gaussian-STFA unit tests on {dev} (PyTorch {torch.__version__})')
@@ -191,4 +253,5 @@ if __name__ == '__main__':
     test_all_modes_forward_backward_and_amp(dev)
     test_direction_interventions_have_effect(dev)
     test_relative_box_label_inverse()
+    test_end_to_end_voxelnet_gaussian_stfa_head(dev)
     print('\nAll Gaussian-STFA unit tests passed!')

@@ -1,4 +1,7 @@
-import nuscenes.utils.geometry_utils
+try:
+    import nuscenes.utils.geometry_utils
+except ImportError:
+    nuscenes = None
 import torch
 import copy
 import numpy as np
