@@ -62,12 +62,16 @@ class GaussianSTFADiagHook(Hook):
         if (runner.iter + 1) % self.interval != 0:
             return
         model = runner.model.module if hasattr(runner.model, 'module') else runner.model
-        fuser = getattr(model, 'fuse', None)
-        if fuser is not None and hasattr(fuser, 'get_diagnostics'):
-            diag = fuser.get_diagnostics()
-            if diag:
-                for k, v in diag.items():
-                    runner.message_hub.update_scalar(f'train/gstfa_{k}', v)
+        diag = {}
+        if hasattr(model, 'get_diagnostics'):
+            diag.update(model.get_diagnostics())
+        else:
+            fuser = getattr(model, 'fuse', None)
+            if fuser is not None and hasattr(fuser, 'get_diagnostics'):
+                diag.update(fuser.get_diagnostics())
+        if diag:
+            for k, v in diag.items():
+                runner.message_hub.update_scalar(f'train/diag_{k}', v)
 
 
 def parse_args():
