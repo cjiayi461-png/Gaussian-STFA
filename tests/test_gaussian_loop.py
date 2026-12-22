@@ -43,6 +43,7 @@ def _load(full_name: str, rel_path: str):
 
 
 _stfa = _load('models.STFA', 'models/STFA.py')
+_rle = _load('models.rle_loss', 'models/rle_loss.py')
 _cov = _load('models.cov_simple_head', 'models/cov_simple_head.py')
 _mask = _load('models.gaussian_bev_mask', 'models/gaussian_bev_mask.py')
 _kf = _load('models.diff_kalman', 'models/diff_kalman.py')
@@ -105,9 +106,9 @@ def test_masked_stfa_zero_init_and_breathing(device):
 
 
 def test_cov_simple_head_modes_and_angle_wrap(device):
-    for cov_mode in ('full', 'diag'):
+    for cov_mode, loss_mode in (('full', 'whitened_rle'), ('diag', 'whitened_rle'), ('full', 'beta_nll')):
         torch.manual_seed(1)
-        head = _replace_syncbn(_cov.CovSimpleHead(cov_mode=cov_mode)).to(device).train()
+        head = _replace_syncbn(_cov.CovSimpleHead(cov_mode=cov_mode, loss_mode=loss_mode)).to(device).train()
         feats = torch.randn(8, 512, device=device, requires_grad=True)
         # Include angles near +/-180 deg to verify smooth wrap_angle_rad
         gt = [
@@ -124,7 +125,7 @@ def test_cov_simple_head_modes_and_angle_wrap(device):
         assert (eigvals > 0).all(), f'Non-SPD R_xytheta for {cov_mode}'
         assert torch.isfinite(loss) and torch.isfinite(feats.grad).all()
         print(
-            f'[PASS] cov_simple_head(mode={cov_mode}) | loss={loss.item():.4f} | '
+            f'[PASS] cov_simple_head(cov={cov_mode}, loss={loss_mode}) | loss={loss.item():.4f} | '
             f'nll={head.last_diagnostics["nll_planar"]:.3f} | '
             f'aniso={head.last_diagnostics["obs_aniso_ratio"]:.2f}'
         )
