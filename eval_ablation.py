@@ -205,6 +205,13 @@ def main():
     if args.cfg_options is not None:
         cfg.merge_from_dict(args.cfg_options)
 
+    kitti_dir = os.environ.get('KITTI_DATA_DIR')
+    if kitti_dir:
+        for ds_key in ('val_dataset', 'test_dataset'):
+            ds = cfg.get(ds_key, None)
+            if ds is not None and 'dataset' in ds:
+                ds['dataset']['path'] = kitti_dir
+
     model = MODELS.build(cfg.model)
     load_checkpoint(model, args.checkpoint, map_location='cpu', strict=True)
     model = model.cuda()

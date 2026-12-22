@@ -1,11 +1,8 @@
-import os
-from datasets.sampler import siammo_collate_fn
-
 _base_ = '../default_runtime.py'
 
-data_dir = os.environ.get('KITTI_DATA_DIR', './data/kitti')
+data_dir = './data/kitti'
 category_name = 'Car'
-batch_size = int(os.environ.get('SIAMMO_BATCH_SIZE', '64'))
+batch_size = 64
 point_cloud_range = [-4.8, -4.8, -1.5, 4.8, 4.8, 1.5]
 box_aware = True
 
@@ -80,7 +77,6 @@ train_dataloader = dict(
     persistent_workers=True,
     drop_last=True,
     sampler=dict(type='DefaultSampler', shuffle=True),
-    collate_fn=siammo_collate_fn,
 )
 
 val_dataloader = dict(

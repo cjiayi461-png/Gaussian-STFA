@@ -9,6 +9,7 @@ from mmengine.hooks import Hook
 from mmengine.runner import Runner
 
 from datasets.metrics import TrackAccuracy
+from datasets.sampler import siammo_collate_fn
 
 
 def convert_syncbn_to_bn(module: nn.Module) -> nn.Module:
@@ -100,6 +101,25 @@ def main():
     cfg = Config.fromfile(args.config)
     if args.cfg_options is not None:
         cfg.merge_from_dict(args.cfg_options)
+
+    # Apply environment overrides cleanly outside mmengine config files
+    kitti_dir = os.environ.get('KITTI_DATA_DIR')
+    if kitti_dir:
+        for dl_key in ('train_dataloader', 'val_dataloader', 'test_dataloader'):
+            dl = cfg.get(dl_key, None)
+            if dl is not None and 'dataset' in dl and 'dataset' in dl['dataset']:
+                dl['dataset']['dataset']['path'] = kitti_dir
+        for ds_key in ('train_dataset', 'val_dataset', 'test_dataset'):
+            ds = cfg.get(ds_key, None)
+            if ds is not None and 'dataset' in ds:
+                ds['dataset']['path'] = kitti_dir
+
+    bs_env = os.environ.get('SIAMMO_BATCH_SIZE')
+    if bs_env and cfg.get('train_dataloader', None) is not None:
+        cfg.train_dataloader['batch_size'] = int(bs_env)
+
+    if cfg.get('train_dataloader', None) is not None:
+        cfg.train_dataloader.setdefault('collate_fn', siammo_collate_fn)
 
     if args.work_dir is not None:
         work_dir = args.work_dir
