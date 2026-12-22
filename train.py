@@ -1,0 +1,145 @@
+import argparse
+import os
+import os.path as osp
+import torch
+import torch.nn as nn
+from mmengine.config import Config, DictAction
+from mmengine.evaluator import Evaluator
+from mmengine.hooks import Hook
+from mmengine.runner import Runner
+
+from datasets.metrics import TrackAccuracy
+
+
+def convert_syncbn_to_bn(module: nn.Module) -> nn.Module:
+    """Replace SyncBatchNorm with standard BatchNorm for single-GPU (non-DDP) runs."""
+    mod = module
+    if isinstance(module, nn.SyncBatchNorm):
+        # Infer dimensionality dynamically at runtime or use 2d/1d/3d generic fallback.
+        # In SiamMo: 1D in SimpleHead/wlh_mlp, 2D in STFA/GaussianSTFA/SparseEncoder.out, 3D in DenseEncoder.
+        # PyTorch's SyncBatchNorm works on 2D/3D/4D/5D inputs; BatchNorm1d/2d/3d check dims strictly.
+        # So we wrap a dim-dispatching BatchNorm or keep SyncBatchNorm if dist is initialized.
+        return _SingleGPUBatchNorm(module)
+    for name, child in module.named_children():
+        mod.add_module(name, convert_syncbn_to_bn(child))
+    return mod
+
+
+class _SingleGPUBatchNorm(nn.BatchNorm1d):
+    """Drop-in single-GPU replacement for SyncBatchNorm accepting any (N, C, *spatial) tensor."""
+
+    def __init__(self, sync_bn: nn.SyncBatchNorm):
+        super().__init__(
+            num_features=sync_bn.num_features,
+            eps=sync_bn.eps,
+            momentum=sync_bn.momentum,
+            affine=sync_bn.affine,
+            track_running_stats=sync_bn.track_running_stats,
+        )
+        if sync_bn.affine:
+            with torch.no_grad():
+                self.weight.copy_(sync_bn.weight)
+                self.bias.copy_(sync_bn.bias)
+        if sync_bn.track_running_stats:
+            with torch.no_grad():
+                self.running_mean.copy_(sync_bn.running_mean)
+                self.running_var.copy_(sync_bn.running_var)
+                self.num_batches_tracked.copy_(sync_bn.num_batches_tracked)
+
+    def _check_input_dim(self, input):
+        if input.dim() < 2:
+            raise ValueError(f'expected at least 2D input (got {input.dim()}D input)')
+
+
+class GaussianSTFADiagHook(Hook):
+    """Log Gaussian-STFA saturation, no-match rate, anisotropy, and offset diagnostics."""
+
+    def __init__(self, interval: int = 50):
+        self.interval = interval
+
+    def after_train_iter(self, runner, batch_idx, data_batch=None, outputs=None):
+        if (runner.iter + 1) % self.interval != 0:
+            return
+        model = runner.model.module if hasattr(runner.model, 'module') else runner.model
+        fuser = getattr(model, 'fuse', None)
+        if fuser is not None and hasattr(fuser, 'get_diagnostics'):
+            diag = fuser.get_diagnostics()
+            if diag:
+                for k, v in diag.items():
+                    runner.message_hub.update_scalar(f'train/gstfa_{k}', v)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description='Train SiamMo / Gaussian-STFA')
+    parser.add_argument('config', help='Config file path')
+    parser.add_argument('--work-dir', default=None, help='Directory to save logs and checkpoints')
+    parser.add_argument('--load-from', default=None, help='Checkpoint path to initialize weights from')
+    parser.add_argument('--resume', action='store_true', help='Resume from latest checkpoint in work-dir')
+    parser.add_argument('--seed', type=int, default=42, help='Random seed')
+    parser.add_argument(
+        '--launcher',
+        choices=['none', 'pytorch', 'slurm', 'mpi'],
+        default='none',
+        help='Job launcher',
+    )
+    parser.add_argument('--local_rank', '--local-rank', type=int, default=0)
+    parser.add_argument(
+        '--cfg-options',
+        nargs='+',
+        action=DictAction,
+        help='Override config settings in key=value format',
+    )
+    args = parser.parse_args()
+    if 'LOCAL_RANK' not in os.environ:
+        os.environ['LOCAL_RANK'] = str(args.local_rank)
+    return args
+
+
+def main():
+    args = parse_args()
+    cfg = Config.fromfile(args.config)
+    if args.cfg_options is not None:
+        cfg.merge_from_dict(args.cfg_options)
+
+    if args.work_dir is not None:
+        work_dir = args.work_dir
+    else:
+        cfg_name = osp.splitext(osp.basename(args.config))[0]
+        work_dir = osp.join('./work_dirs', cfg_name)
+
+    val_evaluator = Evaluator(TrackAccuracy())
+    test_evaluator = Evaluator(TrackAccuracy())
+
+    custom_hooks = [GaussianSTFADiagHook(interval=50)]
+
+    runner = Runner(
+        model=cfg.model,
+        work_dir=work_dir,
+        train_dataloader=cfg.train_dataloader,
+        optim_wrapper=cfg.optim_wrapper,
+        train_cfg=cfg.train_cfg,
+        val_dataloader=cfg.get('val_dataloader', None),
+        val_evaluator=val_evaluator if cfg.get('val_dataloader', None) is not None else None,
+        val_cfg=cfg.get('val_cfg', None),
+        test_dataloader=cfg.get('test_dataloader', None),
+        test_evaluator=test_evaluator if cfg.get('test_dataloader', None) is not None else None,
+        test_cfg=cfg.get('test_cfg', None),
+        default_hooks=cfg.default_hooks,
+        custom_hooks=custom_hooks,
+        env_cfg=cfg.env_cfg,
+        visualizer=cfg.get('visualizer', None),
+        load_from=args.load_from,
+        resume=args.resume,
+        launcher=args.launcher,
+        randomness=dict(seed=args.seed, deterministic=False),
+        cfg=dict(),
+    )
+
+    if args.launcher == 'none' and not torch.distributed.is_initialized():
+        convert_syncbn_to_bn(runner.model)
+
+    runner.train()
+
+
+if __name__ == '__main__':
+    main()
