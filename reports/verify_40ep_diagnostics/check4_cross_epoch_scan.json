@@ -1,0 +1,181 @@
+{
+  "baseline": {
+    "checkpoints": [
+      {
+        "epoch": 15,
+        "ckpt": "epoch_15.pth",
+        "val_S": 74.95,
+        "val_P": 87.39,
+        "test_S": 69.79,
+        "test_P": 81.59,
+        "test_P95": 8.46,
+        "test_nz_P95": 8.42
+      },
+      {
+        "epoch": 20,
+        "ckpt": "epoch_20.pth",
+        "val_S": 72.4,
+        "val_P": 87.05,
+        "test_S": 70.21,
+        "test_P": 81.87,
+        "test_P95": 10.78,
+        "test_nz_P95": 11.42
+      },
+      {
+        "epoch": 25,
+        "ckpt": "epoch_25.pth",
+        "val_S": 76.33,
+        "val_P": 87.66,
+        "test_S": 65.92,
+        "test_P": 78.48,
+        "test_P95": 33.18,
+        "test_nz_P95": 33.88
+      },
+      {
+        "epoch": 30,
+        "ckpt": "best_precision_epoch_30.pth",
+        "val_S": 74.68,
+        "val_P": 87.88,
+        "test_S": 69.59,
+        "test_P": 80.61,
+        "test_P95": 7.95,
+        "test_nz_P95": 7.85
+      },
+      {
+        "epoch": 35,
+        "ckpt": "epoch_35.pth",
+        "val_S": 75.0,
+        "val_P": 86.7,
+        "test_S": 69.47,
+        "test_P": 80.54,
+        "test_P95": 23.3,
+        "test_nz_P95": 23.53
+      },
+      {
+        "epoch": 40,
+        "ckpt": "epoch_40.pth",
+        "val_S": 74.15,
+        "val_P": 86.62,
+        "test_S": 70.25,
+        "test_P": 82.21,
+        "test_P95": 11.35,
+        "test_nz_P95": 11.61
+      }
+    ],
+    "mean_std": {
+      "n": 6,
+      "test_S_mean": 69.2,
+      "test_S_std": 1.5,
+      "test_P_mean": 80.88,
+      "test_P_std": 1.24,
+      "test_P95_mean": 15.84,
+      "test_P95_std": 9.3
+    }
+  },
+  "iso_gaussian": {
+    "checkpoints": [
+      {
+        "epoch": 15,
+        "ckpt": "best_precision_epoch_15.pth",
+        "val_S": 75.68,
+        "val_P": 88.16,
+        "test_S": 71.3,
+        "test_P": 84.46,
+        "test_P95": 3.57,
+        "test_nz_P95": 2.54
+      },
+      {
+        "epoch": 40,
+        "ckpt": "epoch_40.pth",
+        "val_S": 72.9,
+        "val_P": 85.12,
+        "test_S": 69.88,
+        "test_P": 81.05,
+        "test_P95": 11.2,
+        "test_nz_P95": 11.41
+      }
+    ],
+    "mean_std": {
+      "n": 2,
+      "test_S_mean": 70.59,
+      "test_S_std": 0.71,
+      "test_P_mean": 82.75,
+      "test_P_std": 1.7,
+      "test_P95_mean": 7.38,
+      "test_P95_std": 3.81
+    }
+  },
+  "gaussian": {
+    "checkpoints": [
+      {
+        "epoch": 15,
+        "ckpt": "epoch_15.pth",
+        "val_S": 75.01,
+        "val_P": 85.6,
+        "test_S": 67.76,
+        "test_P": 79.85,
+        "test_P95": 11.57,
+        "test_nz_P95": 11.94
+      },
+      {
+        "epoch": 20,
+        "ckpt": "epoch_20.pth",
+        "val_S": 77.02,
+        "val_P": 88.21,
+        "test_S": 70.67,
+        "test_P": 83.71,
+        "test_P95": 3.88,
+        "test_nz_P95": 2.98
+      },
+      {
+        "epoch": 25,
+        "ckpt": "best_precision_epoch_25.pth",
+        "val_S": 76.87,
+        "val_P": 88.28,
+        "test_S": 73.14,
+        "test_P": 85.05,
+        "test_P95": 1.36,
+        "test_nz_P95": 0.84
+      },
+      {
+        "epoch": 30,
+        "ckpt": "epoch_30.pth",
+        "val_S": 75.79,
+        "val_P": 87.23,
+        "test_S": 71.04,
+        "test_P": 83.16,
+        "test_P95": 3.55,
+        "test_nz_P95": 3.11
+      },
+      {
+        "epoch": 35,
+        "ckpt": "epoch_35.pth",
+        "val_S": 74.96,
+        "val_P": 85.92,
+        "test_S": 71.02,
+        "test_P": 82.68,
+        "test_P95": 6.67,
+        "test_nz_P95": 6.67
+      },
+      {
+        "epoch": 40,
+        "ckpt": "epoch_40.pth",
+        "val_S": 75.86,
+        "val_P": 87.09,
+        "test_S": 71.83,
+        "test_P": 84.06,
+        "test_P95": 5.45,
+        "test_nz_P95": 4.98
+      }
+    ],
+    "mean_std": {
+      "n": 6,
+      "test_S_mean": 70.91,
+      "test_S_std": 1.62,
+      "test_P_mean": 83.08,
+      "test_P_std": 1.62,
+      "test_P95_mean": 5.41,
+      "test_P95_std": 3.21
+    }
+  }
+}
