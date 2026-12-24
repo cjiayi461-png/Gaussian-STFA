@@ -10,7 +10,12 @@ import argparse
 import json
 import os
 import os.path as osp
+import sys
 import time
+
+REPO_ROOT = osp.dirname(osp.dirname(osp.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 import numpy as np
 import torch
 from mmengine.config import Config
@@ -337,12 +342,12 @@ def main():
     s2 = osp.join(repo_root, 'work_dirs', 'gaussian_stfa_stage2_e40_s42')
 
     arms = [
-        ('siammo_ep95', osp.join(repo_root, 'configs/gaussian_stfa/baseline.py'), args.ep95_ckpt),
-        ('baseline_40ep_ep30', osp.join(repo_root, 'configs/gaussian_stfa/baseline.py'),
+        ('siammo_ep95', osp.join(repo_root, 'configs/gaussian_stfa/kitti_car_baseline.py'), args.ep95_ckpt),
+        ('baseline_40ep_ep30', osp.join(repo_root, 'configs/gaussian_stfa/kitti_car_baseline.py'),
          osp.join(s1, 'baseline/best_precision_epoch_30.pth')),
-        ('iso_gaussian_40ep_ep15', osp.join(repo_root, 'configs/gaussian_stfa/iso_gaussian.py'),
+        ('iso_gaussian_40ep_ep15', osp.join(repo_root, 'configs/gaussian_stfa/kitti_car_iso_gaussian.py'),
          osp.join(s2, 'iso_gaussian/best_precision_epoch_15.pth')),
-        ('gaussian_40ep_ep25', osp.join(repo_root, 'configs/gaussian_stfa/gaussian_stfa.py'),
+        ('gaussian_40ep_ep25', osp.join(repo_root, 'configs/gaussian_stfa/kitti_car_gaussian.py'),
          osp.join(s1, 'gaussian/best_precision_epoch_25.pth')),
     ]
 
