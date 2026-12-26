@@ -47,7 +47,12 @@ class SiamMo(BaseModel):
         stack_points = prev_points + this_points
 
         stack_feats = self.backbone(stack_points)
-        cat_feats = self.fuse(stack_feats)
+        if getattr(self.fuse, 'accepts_points', False):
+            cat_feats = self.fuse(
+                stack_feats, prev_points=prev_points, this_points=this_points
+            )
+        else:
+            cat_feats = self.fuse(stack_feats)
         results = self.head(cat_feats, wlh)
 
         return results
@@ -66,6 +71,10 @@ class SiamMo(BaseModel):
             results = self.get_feats(inputs)
         losses = dict()
         losses.update(self.head.loss(results, data_samples))
+        if hasattr(self.fuse, 'aux_loss'):
+            aux = self.fuse.aux_loss(data_samples)
+            if aux:
+                losses.update(aux)
 
         return losses
 

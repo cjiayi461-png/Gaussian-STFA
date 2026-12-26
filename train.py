@@ -141,6 +141,7 @@ def main():
         work_dir=work_dir,
         train_dataloader=cfg.train_dataloader,
         optim_wrapper=cfg.optim_wrapper,
+        param_scheduler=cfg.get('param_scheduler', None),
         train_cfg=cfg.train_cfg,
         val_dataloader=cfg.get('val_dataloader', None),
         val_evaluator=val_evaluator if cfg.get('val_dataloader', None) is not None else None,
