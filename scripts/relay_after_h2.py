@@ -270,78 +270,92 @@ def archive_results_and_stop(vm: str, zone: str, remote_repo: str):
 
 
 def main():
+    stage4_only = "--stage4-only" in sys.argv
     PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
-    log(f"=== Gaussian-STFA Ep40->125 Relay Watcher started (PID={os.getpid()}) ===")
-    log(f"Polling {H2_VM} ({H2_ZONE}) every {POLL_SEC}s (strictly read-only; max wait {MAX_WAIT_SEC/3600:.1f}h)...")
+    if stage4_only:
+        vm, zone, remote_repo = GSTFA_VM, GSTFA_ZONE, "/home/cjiayi461_gmail_com/Gaussian-STFA"
+        log(f"=== Stage 4 Archive Watcher started (PID={os.getpid()}) for {vm} ({zone}) ===")
+    else:
+        log(f"=== Gaussian-STFA Ep40->125 Relay Watcher started (PID={os.getpid()}) ===")
+        log(f"Polling {H2_VM} ({H2_ZONE}) every {POLL_SEC}s (strictly read-only; max wait {MAX_WAIT_SEC/3600:.1f}h)...")
 
-    t_start = time.time()
-    while True:
-        try:
-            h2_st, g_use, g_lim, active_vms = probe_h2_and_quota()
-            log(f"Probe: {H2_VM}={h2_st} | GPUS_ALL_REGIONS={g_use}/{g_lim} | active_gpu_vms={active_vms}")
-            if h2_st == "TERMINATED" and g_use == 0.0 and len(active_vms) == 0:
-                log("Detected H2 TERMINATED and 0/1 GPU! Waiting 60s grace period to confirm quota release...")
-                time.sleep(60)
-                h2_st2, g_use2, g_lim2, active_vms2 = probe_h2_and_quota()
-                log(f"Confirm Probe (+60s): {H2_VM}={h2_st2} | GPUS_ALL_REGIONS={g_use2}/{g_lim2} | active_gpu_vms={active_vms2}")
-                if h2_st2 == "TERMINATED" and g_use2 == 0.0 and len(active_vms2) == 0:
-                    log("Quota 0/1 confirmed twice! Proceeding to Stage 2...")
-                    break
-        except Exception as ex:
-            log(f"WARN during read-only probe: {type(ex).__name__}: {ex}")
+        t_start = time.time()
+        while True:
+            try:
+                h2_st, g_use, g_lim, active_vms = probe_h2_and_quota()
+                log(f"Probe: {H2_VM}={h2_st} | GPUS_ALL_REGIONS={g_use}/{g_lim} | active_gpu_vms={active_vms}")
+                if h2_st == "TERMINATED" and g_use == 0.0 and len(active_vms) == 0:
+                    log("Detected H2 TERMINATED and 0/1 GPU! Waiting 60s grace period to confirm quota release...")
+                    time.sleep(60)
+                    h2_st2, g_use2, g_lim2, active_vms2 = probe_h2_and_quota()
+                    log(f"Confirm Probe (+60s): {H2_VM}={h2_st2} | GPUS_ALL_REGIONS={g_use2}/{g_lim2} | active_gpu_vms={active_vms2}")
+                    if h2_st2 == "TERMINATED" and g_use2 == 0.0 and len(active_vms2) == 0:
+                        log("Quota 0/1 confirmed twice! Proceeding to Stage 2...")
+                        break
+            except Exception as ex:
+                log(f"WARN during read-only probe: {type(ex).__name__}: {ex}")
 
-        if time.time() - t_start > MAX_WAIT_SEC:
-            log("ERROR: Max wait timeout (16h) exceeded. Exiting without starting GCP.")
-            sys.exit(2)
-        time.sleep(POLL_SEC)
+            if time.time() - t_start > MAX_WAIT_SEC:
+                log("ERROR: Max wait timeout (16h) exceeded. Exiting without starting GCP.")
+                sys.exit(2)
+            time.sleep(POLL_SEC)
 
-    # Stage 2: Boot Gaussian-STFA VM, check df -h, sync code, run policy unit test
-    vm, zone = start_or_create_gstfa_vm()
-    time.sleep(15)
-    df_out = ssh_cmd(vm, zone, "df -h /; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader")
-    log("Remote VM ready:\n" + df_out.strip())
+        # Stage 2: Boot Gaussian-STFA VM, check df -h, sync code, run policy unit test
+        vm, zone = start_or_create_gstfa_vm()
+        time.sleep(15)
+        df_out = ssh_cmd(vm, zone, "df -h /; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader")
+        log("Remote VM ready:\n" + df_out.strip())
 
-    bundle = pack_sync_bundle()
-    log(f"Uploading code sync bundle ({bundle.stat().st_size} B, includes commit 1606720)...")
-    scp_to(vm, zone, bundle, "gstfa_ep125_sync.tar.gz")
+        bundle = pack_sync_bundle()
+        log(f"Uploading code sync bundle ({bundle.stat().st_size} B, includes commit 1606720)...")
+        scp_to(vm, zone, bundle, "gstfa_ep125_sync.tar.gz")
 
-    # Discover remote repo, python binary, and kitti dataset path, unpack bundle, and launch tmux gstfa_125
-    setup_and_launch = (
-        "set -e; "
-        "REPO=$(find $HOME -maxdepth 3 -name eval_ablation.py -printf '%h\\n' | head -n 1); "
-        "test -n \"$REPO\"; "
-        "tar -xzf ~/gstfa_ep125_sync.tar.gz -C \"$REPO\"; "
-        "chmod +x \"$REPO/scripts/run_remote_ep125.sh\"; "
-        "PY=$(find $HOME /opt -maxdepth 4 -path '*/bin/python' 2>/dev/null | while read p; do \"$p\" -c 'import mmengine,spconv' 2>/dev/null && echo \"$p\" && break; done); "
-        "test -n \"$PY\"; "
-        "KITTI=$(find $HOME /data /mnt -maxdepth 5 -type d -path '*/kitti/training' 2>/dev/null | head -n 1); "
-        "test -n \"$KITTI\"; "
-        "cd \"$REPO\" && \"$PY\" -B -u tests/test_checkpoint_policy.py; "
-        "tmux has-session -t gstfa_125 2>/dev/null || "
-        "tmux new-session -d -s gstfa_125 \"bash $REPO/scripts/run_remote_ep125.sh $REPO $PY $KITTI > $REPO/work_dirs/ep125_resume_tmux.log 2>&1\"; "
-        "sleep 2; "
-        "echo REPO=$REPO; echo PY=$PY; echo KITTI=$KITTI; tmux ls"
-    )
-    launch_info = ssh_cmd(vm, zone, setup_and_launch, timeout=240)
-    log("Stage 3 launched remote tmux gstfa_125:\n" + launch_info.strip())
-    m_repo = re.search(r"REPO=(\S+)", launch_info)
-    remote_repo = m_repo.group(1) if m_repo else "~/Gaussian-STFA"
+        setup_and_launch = (
+            "tar -xzf gstfa_ep125_sync.tar.gz -C Gaussian-STFA && "
+            "chmod +x Gaussian-STFA/scripts/run_remote_ep125.sh && "
+            "miniforge3/envs/siammo/bin/python -B -u Gaussian-STFA/tests/test_checkpoint_policy.py && "
+            "tmux new-session -d -s gstfa_125 '/home/cjiayi461_gmail_com/Gaussian-STFA/scripts/run_remote_ep125.sh /home/cjiayi461_gmail_com/Gaussian-STFA /home/cjiayi461_gmail_com/miniforge3/envs/siammo/bin/python /home/cjiayi461_gmail_com/data/kitti/training' && "
+            "sleep 2 && echo REPO=/home/cjiayi461_gmail_com/Gaussian-STFA && tmux ls"
+        )
+        launch_info = ssh_cmd(vm, zone, setup_and_launch, timeout=240)
+        log("Stage 3 launched remote tmux gstfa_125:\n" + launch_info.strip())
+        m_repo = re.search(r"REPO=(\S+)", launch_info)
+        remote_repo = m_repo.group(1) if m_repo else "/home/cjiayi461_gmail_com/Gaussian-STFA"
 
-    # Stage 4: Monitor completion every 5 min and auto-archive to Drive
+    # Stage 4: Monitor completion every 5 min, auto-heal Spot preemption, and auto-archive to Drive
     t_train = time.time()
     while time.time() - t_train < 18 * 3600:
         time.sleep(POLL_SEC)
         try:
-            st_check = ssh_cmd(
-                vm, zone,
-                f"test -f {remote_repo}/work_dirs/ep125_resume/COMPLETE_EP125.json && echo DONE || tail -n 3 {remote_repo}/work_dirs/ep125_resume/status.log 2>/dev/null || echo RUNNING",
-                timeout=90,
-            ).strip()
-            log(f"Remote gstfa_125 progress: {st_check.splitlines()[-1]}")
-            if st_check.endswith("DONE") or "DONE" in st_check.splitlines():
+            # First check if VM was Spot-preempted (TERMINATED before archiving)
+            r_vm = run_gcloud(["compute", "instances", "describe", vm, f"--zone={zone}", "--format=value(status)"], timeout=60, check=False)
+            vm_st = r_vm.stdout.strip()
+            if vm_st == "TERMINATED":
+                log(f"WARN: {vm} is TERMINATED before archive! Checking GPU quota for Spot-preemption auto-resume...")
+                _, g_use, g_lim, active_vms = probe_h2_and_quota()
+                if g_use == 0.0 and len(active_vms) == 0:
+                    log(f"Quota 0/1 confirmed. Auto-restarting {vm} ({zone}) to resume from last_checkpoint...")
+                    rs = run_gcloud(["compute", "instances", "start", vm, f"--zone={zone}"], timeout=240, check=False)
+                    if rs.returncode == 0:
+                        time.sleep(15)
+                        ssh_cmd(
+                            vm, zone,
+                            "tmux new-session -d -s gstfa_125 '/home/cjiayi461_gmail_com/Gaussian-STFA/scripts/run_remote_ep125.sh /home/cjiayi461_gmail_com/Gaussian-STFA /home/cjiayi461_gmail_com/miniforge3/envs/siammo/bin/python /home/cjiayi461_gmail_com/data/kitti/training' && sleep 2 && tmux ls",
+                            timeout=120,
+                        )
+                        log(f"Auto-resumed tmux gstfa_125 on {vm} after Spot preemption!")
+                        continue
+
+            r_done = run_gcloud([
+                "compute", "ssh", vm, f"--zone={zone}", "--tunnel-through-iap",
+                f"--command=ls {remote_repo}/work_dirs/ep125_resume/COMPLETE_EP125.json",
+            ], timeout=90, check=False)
+            if r_done.returncode == 0 and "COMPLETE_EP125.json" in r_done.stdout:
                 log("Detected COMPLETE_EP125.json! Starting Stage 4 Drive archive...")
                 archive_results_and_stop(vm, zone, remote_repo)
                 return
+            st_check = ssh_cmd(vm, zone, f"tail -n 1 {remote_repo}/work_dirs/ep125_resume/status.log", timeout=90).strip()
+            log(f"Remote gstfa_125 progress: {st_check}")
         except Exception as ex:
             log(f"Monitor note: {type(ex).__name__}: {ex}")
 

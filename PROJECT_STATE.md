@@ -37,3 +37,18 @@
 ## Ready Next Steps
 1. Multi-seed confirmation (2 extra seeds) on `baseline` vs `gaussian` (+ `iso_gaussian`) to lock down variance.
 2. Extend `Gaussian-STFA` to KITTI `Pedestrian`, `Van`, `Cyclist` and longer schedule (e.g. 120-200 epochs).
+
+## Ep40 → Ep125 Autonomous Relay Continuation · 2026-12-24 23:02 [Windows -> GCP L4]
+
+- **Weight Slimming (Commit `1606720`)**: `configs/default_runtime.py` updated to `CheckpointHook(interval=10, max_keep_ckpts=2, save_last=True, save_best='precision', rule='greater')`; added `scripts/prune_checkpoints.py` (default dry-run, strictly preserves `best_*.pth`, final epoch, `last_checkpoint`, `ep15/25/30/40/95`) & `tests/test_checkpoint_policy.py` (`CHECKPOINT_POLICY_TESTS_OK`). Drive `Gaussian-STFA/` scanned (0 `.pth` bloat on Drive).
+- **Ep40 → Ep125 Scripts (Commit `973e7e4`)**:
+  - `scripts/train_ep125_resume.py`: Resumes `baseline` then `gaussian` from `work_dirs/prelim_stage1_e40_s42/{arm}/epoch_40.pth` into isolated `work_dirs/ep125_resume/{arm}` (`batch_size=128`, `seed=42`, identical zero-jump Cosine LR decay `1.0e-4` at Ep41 Step 1 → `1.0e-6` at Ep125, prints/asserts `EP41_STEP1_LR_CHECK`, saves lightweight `milestone_epoch_{80,100}.pth` + `epoch_125.pth` + `best_precision_*.pth`).
+  - `scripts/eval_ep125_suite.py`: Full Valid (`17–18`) & Test (`19–20`) evaluation + 4 causal direction interventions on `gaussian_ep125` + Test `#4/#106`, 118-tracklet, zero-echo re-acquisition, and `>2m` excursion recovery frames.
+  - `scripts/run_remote_ep125.sh`: Remote `tmux gstfa_125` driver (`ulimit -Sn 65536`, prunes 40ep redundant weights first, runs both arms + eval suite, waits 15 min for Drive pull, then `sudo shutdown -h now`).
+- **Active Local Relay Watcher**:
+  - **Handoff Verified (`2026-12-24T23:32:47+08:00`)**: Confirmed `siammo-h2-40-1223=TERMINATED` & `GPUS_ALL_REGIONS=0.0/1.0` twice (+60s apart); protected `gaussian-stfa-l4-s2` persistent disk (`autoDelete=false`) + `18h STOP` cap; booted `gaussian-stfa-l4-s2` (`asia-east1-b`, `NVIDIA L4`, `85 GiB / 146 GiB` free after pruning 4 redundant `.pth` = `0.96 GiB` freed, keeping all 24 protected checkpoints including `baseline/best_precision_epoch_30.pth`, `gaussian/best_precision_epoch_25.pth`, all `epoch_40.pth`, `last_checkpoint`; manifest at `reports/remote_40ep_cleanup_dryrun.csv`).
+  - **Completed (`2026-12-25 16:26+08:00`) & VM `TERMINATED`**: Both `baseline` and `gaussian` finished `Ep40 → Ep125` + full `eval_ep125_suite.py`, wrote `COMPLETE_EP125.json` on the `autoDelete=false` persistent disk, and cleanly auto-shutdown (`gaussian-stfa-l4-s2` confirmed `TERMINATED`, global GPU `0/1`).
+  - **Final Ep125 Verdict (`reports/Gaussian_STFA_Ep125_Report.md`, synced to Drive `Gaussian-STFA/ep125_20261224/reports/`)**:
+    - Test `19–20` fixed Ep125: **`baseline_ep125` `73.52 / 84.25`** (Mean `0.814m`, P95 `3.77m`, 118-tracklet `76.07 / 87.33`, `78.2 FPS`) decisively beats **`gaussian_ep125` `71.91 / 82.57`** (Mean `1.152m`, P95 `10.83m`, 118-tracklet `74.33 / 85.50`, `43.2 FPS`) by **`+1.61 / +1.68 pp`**. `baseline_ep80` reached **`74.71 / 86.80`** (P95 `0.87m`, NZ-P95 `0.69m`). `gaussian` only led on Valid (`76.43` vs `74.86`, overfitting Valid).
+    - Causal direction interventions on `gaussian_ep125` (Valid & Test): `none / iso_area / rot90 / shuffle_angle` differ by **≤ `0.08 pp`** on Valid and **≤ `0.01 pp`** on Test (`71.90 / 71.89 / 71.91 / 71.89`; removing orientation even reduced Test P95 from `10.78m` to `8.69m`) -> **zero causal effect of anisotropic orientation at convergence**.
+    - Full JSON/CSVs + `epoch_125.pth` & `best_*.pth` remain intact on the stopped `gaussian-stfa-l4-s2` persistent disk (not re-booted without user confirmation).
