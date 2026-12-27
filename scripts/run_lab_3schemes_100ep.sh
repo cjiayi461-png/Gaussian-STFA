@@ -2,8 +2,8 @@
 # Isolated, multi-user-safe 100-epoch runner for Gaussian-STFA v2 (Schemes 1, 2, 3) on Lab Server.
 #
 # Retention & Analysis guarantees:
-#   - Saves ONLY lightweight milestones at Ep30, Ep60, Ep80 + best_precision (+ last.pth for crash resume).
-#   - Evaluates Ep30, Ep60, Ep80, and Best on Valid (17-18) & Test (19-20), running 4-way causal direction
+#   - Saves ONLY lightweight milestones at Ep40, Ep60, Ep80 + best_precision (+ last.pth for crash resume).
+#   - Evaluates Ep40, Ep60, Ep80, and Best on Valid (17-18) & Test (19-20), running 4-way causal direction
 #     interventions & per-frame CSV exports on Ep80 and Best.
 #   - Automatically generates analysis CSV tables (curves, main, causal, tracklet anatomy, density bins),
 #     4 publication-ready PNG figures, and Three_Schemes_Analysis_Report.md.
@@ -73,7 +73,7 @@ ARMS=(
   "scheme3_sparse_gmm:configs/gaussian_stfa_v2/kitti_car_scheme3_sparse_gmm_100ep.py"
 )
 
-# 4. Sequential 100-epoch training + Ep30/60/80/Best evaluation
+# 4. Sequential 100-epoch training + Ep40/60/80/Best evaluation
 for entry in "${ARMS[@]}"; do
   ARM="${entry%%:*}"
   CFG="${entry#*:}"
@@ -88,7 +88,7 @@ for entry in "${ARMS[@]}"; do
       echo "[LabRunner] Resuming ${ARM} from last_checkpoint..."
       RESUME_FLAG=(--resume)
     fi
-    echo "[LabRunner] >>> Training ${ARM} (100 epochs, saving 30/60/80 + best) with ${CFG} ..."
+    echo "[LabRunner] >>> Training ${ARM} (100 epochs, saving 40/60/80 + best) with ${CFG} ..."
     "${PYTHON_BIN}" -u train.py "${CFG}" \
       --work-dir "${ARM_DIR}" \
       --seed "${SEED}" \
@@ -96,11 +96,11 @@ for entry in "${ARMS[@]}"; do
       2>&1 | tee -a "${WORK_ROOT}/logs/train_${ARM}.log"
   fi
 
-  # Evaluate Ep30, Ep60, Ep80, and Best checkpoints
+  # Evaluate Ep40, Ep60, Ep80, and Best checkpoints
   while IFS=$'\t' read -r CK_TAG CK_PATH; do
     [[ -z "${CK_TAG}" || -z "${CK_PATH}" ]] && continue
 
-    # Full 4-way causal interventions + per-frame export on ep80 and best; fast 'none' on ep30 and ep60
+    # Full 4-way causal interventions + per-frame export on ep80 and best; fast 'none' on ep40 and ep60
     if [[ "${CK_TAG}" == "ep80" || "${CK_TAG}" == "best" ]]; then
       IVS=(none iso_area rot90 shuffle_angle)
       PF_VAL=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_val_per_frame.csv")

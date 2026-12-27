@@ -274,7 +274,7 @@ def test_100ep_configs_syntax_and_policy():
     ast.parse(src, filename=base_path)
     assert 'epoch_num = 100' in src
     assert "type='CosineAnnealingLR'" in src
-    assert 'milestone_epochs = (30, 60, 80)' in src
+    assert 'milestone_epochs = (40, 60, 80)' in src
     assert 'max_keep_ckpts=1' in src
 
     expected = {
@@ -287,7 +287,7 @@ def test_100ep_configs_syntax_and_policy():
         csrc = open(fpath, 'r', encoding='utf-8').read()
         ast.parse(csrc, filename=fpath)
         assert fuser_type in csrc, f'{fname} missing {fuser_type}'
-    print('[PASS] all 100-epoch configs parsed with CosineAnnealingLR & 30/60/80+best policy')
+    print('[PASS] all 100-epoch configs parsed with CosineAnnealingLR & 40/60/80+best policy')
 
 
 def test_analysis_pipeline_synthetic():
@@ -324,7 +324,7 @@ def test_analysis_pipeline_synthetic():
                     )
                     f.write(json.dumps({'step': ep, 'success': 65.0 + 0.1 * ep + idx, 'precision': 78.0 + 0.1 * ep}) + '\n')
 
-            for ck in ('ep30', 'ep60', 'ep80', 'best'):
+            for ck in ('ep40', 'ep60', 'ep80', 'best'):
                 runs = {
                     'none': {
                         'closed_loop_all': {

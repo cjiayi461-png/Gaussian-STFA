@@ -23,8 +23,8 @@ param_scheduler = [
     )
 ]
 
-# Save ONLY lightweight milestones at Ep30, Ep60, Ep80 + best_precision (+ last.pth for crash resume)
-milestone_epochs = (30, 60, 80)
+# Save ONLY lightweight milestones at Ep40, Ep60, Ep80 + best_precision (+ last.pth for crash resume)
+milestone_epochs = (40, 60, 80)
 
 default_hooks = dict(
     checkpoint=dict(

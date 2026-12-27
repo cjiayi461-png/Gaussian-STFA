@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve 30/60/80/best checkpoints and summarize 3-scheme evaluation JSONs."""
+"""Resolve 40/60/80/best checkpoints and summarize 3-scheme evaluation JSONs."""
 import argparse
 import csv
 import glob
@@ -10,9 +10,9 @@ from pathlib import Path
 
 
 def resolve_checkpoints(work_dir: str):
-    """Return ordered dict of available checkpoints: ep30, ep60, ep80, best."""
+    """Return ordered dict of available checkpoints: ep40, ep60, ep80, best."""
     out = {}
-    for ep in (30, 60, 80):
+    for ep in (40, 60, 80):
         p = osp.join(work_dir, f'milestone_epoch_{ep}.pth')
         if osp.exists(p):
             out[f'ep{ep}'] = p

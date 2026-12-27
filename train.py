@@ -53,9 +53,9 @@ class _SingleGPUBatchNorm(nn.BatchNorm1d):
 
 
 class MilestoneCheckpointHook(Hook):
-    """Save lightweight state_dict-only checkpoints at selected milestone epochs (e.g. 30, 60, 80)."""
+    """Save lightweight state_dict-only checkpoints at selected milestone epochs (e.g. 40, 60, 80)."""
 
-    def __init__(self, milestones=(30, 60, 80)):
+    def __init__(self, milestones=(40, 60, 80)):
         self.milestones = tuple(int(m) for m in milestones)
 
     def after_train_epoch(self, runner):

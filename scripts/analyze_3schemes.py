@@ -40,7 +40,7 @@ ARM_COLORS = {
     'scheme2_s0_cosine': '#ff7f0e',
     'scheme3_sparse_gmm': '#2ca02c',
 }
-CKPT_ORDER = ('ep30', 'ep60', 'ep80', 'best')
+CKPT_ORDER = ('ep40', 'ep60', 'ep80', 'best')
 
 # Historical Ep125 / Ep80 reference anchors on KITTI Car Test 19-20
 REF_BASELINE_EP80_S = 74.71
@@ -377,7 +377,7 @@ def generate_figures(fig_dir: str, curve_rows, main_rows, causal_rows, density_r
             if ep_lr:
                 axes[2].plot(ep_lr, lrs, label=lbl, color=c, lw=1.6)
 
-        for ep_m in (30, 60, 80):
+        for ep_m in (40, 60, 80):
             axes[0].axvline(ep_m, color='gray', ls=':', lw=0.9)
             axes[1].axvline(ep_m, color='gray', ls=':', lw=0.9)
         axes[0].set(title='Training Loss (Ep 1-100)', xlabel='Epoch', ylabel='Total Loss')
@@ -422,7 +422,7 @@ def generate_figures(fig_dir: str, curve_rows, main_rows, causal_rows, density_r
         plt.close(fig)
         generated.append(p2)
 
-    # --- Fig 3: Test 19-20 Milestone Trajectory (30->60->80->Best) & Causal Intervention Drop ---
+    # --- Fig 3: Test 19-20 Milestone Trajectory (40->60->80->Best) & Causal Intervention Drop ---
     test_main = [r for r in main_rows if r['split'] == 'test']
     test_causal = [r for r in causal_rows if r['split'] == 'test' and r['intervention'] != 'none']
     if test_main or test_causal:
@@ -533,7 +533,7 @@ def write_markdown_report(out_md: str, main_rows, causal_rows, tracklet_rows, de
         f'> Reference anchors on KITTI Car Test (19-20): `Baseline Ep80 = {REF_BASELINE_EP80_S:.2f} / {REF_BASELINE_EP80_P:.2f}`, '
         f'`v1 Gaussian Ep125 = {REF_V1_GAUSS_EP125_S:.2f} / {REF_V1_GAUSS_EP125_P:.2f}`.',
         '',
-        '## 1. Main Milestone Comparison (Ep30 / Ep60 / Ep80 / Best)',
+        '## 1. Main Milestone Comparison (Ep40 / Ep60 / Ep80 / Best)',
         '',
         '| Arm | Ckpt | Split | CL S | CL P | Mean (m) | Med (m) | P95 (m) | >2m Lost | Zero-Echo S/P | Single-Step S/P | FPS | tau | Aniso |',
         '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
