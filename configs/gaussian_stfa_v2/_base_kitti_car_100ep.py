@@ -23,12 +23,14 @@ param_scheduler = [
     )
 ]
 
-# Enforce bounded checkpoint retention (at most 2 periodic + best + last)
+# Save ONLY lightweight milestones at Ep30, Ep60, Ep80 + best_precision (+ last.pth for crash resume)
+milestone_epochs = (30, 60, 80)
+
 default_hooks = dict(
     checkpoint=dict(
         type='CheckpointHook',
-        interval=10,
-        max_keep_ckpts=2,
+        interval=100,
+        max_keep_ckpts=1,
         save_last=True,
         save_best='precision',
         rule='greater',

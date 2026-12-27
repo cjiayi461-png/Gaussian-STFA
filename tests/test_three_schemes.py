@@ -274,7 +274,8 @@ def test_100ep_configs_syntax_and_policy():
     ast.parse(src, filename=base_path)
     assert 'epoch_num = 100' in src
     assert "type='CosineAnnealingLR'" in src
-    assert 'max_keep_ckpts=2' in src
+    assert 'milestone_epochs = (30, 60, 80)' in src
+    assert 'max_keep_ckpts=1' in src
 
     expected = {
         'kitti_car_scheme1_rigid_geo_100ep.py': 'RigidGeoGaussianSTFA',
@@ -286,7 +287,93 @@ def test_100ep_configs_syntax_and_policy():
         csrc = open(fpath, 'r', encoding='utf-8').read()
         ast.parse(csrc, filename=fpath)
         assert fuser_type in csrc, f'{fname} missing {fuser_type}'
-    print('[PASS] all 100-epoch configs parsed with CosineAnnealingLR & max_keep_ckpts=2')
+    print('[PASS] all 100-epoch configs parsed with CosineAnnealingLR & 30/60/80+best policy')
+
+
+def test_analysis_pipeline_synthetic():
+    """Verify scripts/analyze_3schemes.py builds all 5 CSVs, PNG figures (if matplotlib present), and MD report."""
+    import json
+    import tempfile
+
+    ana_mod = _load_module_direct('analyze_3schemes', os.path.join('scripts', 'analyze_3schemes.py'))
+    with tempfile.TemporaryDirectory() as tmp:
+        eval_dir = os.path.join(tmp, 'eval_json')
+        pf_dir = os.path.join(tmp, 'per_frame')
+        os.makedirs(eval_dir)
+        os.makedirs(pf_dir)
+
+        for idx, arm in enumerate(('scheme1_rigid_geo', 'scheme2_s0_cosine', 'scheme3_sparse_gmm')):
+            vis_dir = os.path.join(tmp, arm, '20261227_000000', 'vis_data')
+            os.makedirs(vis_dir)
+            with open(os.path.join(vis_dir, 'scalars.json'), 'w', encoding='utf-8') as f:
+                for ep in range(1, 101, 5):
+                    f.write(
+                        json.dumps(
+                            {
+                                'epoch': ep,
+                                'loss': 3.0 - 0.02 * ep - 0.1 * idx,
+                                'regression_loss': 2.8 - 0.018 * ep,
+                                'lr': 1e-4 * (0.5 * (1 + math.cos(math.pi * ep / 100.0))),
+                                'train/diag_s0_tau': 3.5 + 0.01 * ep,
+                                'train/diag_s0_anisotropy_ratio': 2.2 + 0.01 * ep,
+                                'train/diag_s0_offset_norm_m': 0.45,
+                                'train/diag_s0_no_match_rate': 0.08,
+                            }
+                        )
+                        + '\n'
+                    )
+                    f.write(json.dumps({'step': ep, 'success': 65.0 + 0.1 * ep + idx, 'precision': 78.0 + 0.1 * ep}) + '\n')
+
+            for ck in ('ep30', 'ep60', 'ep80', 'best'):
+                runs = {
+                    'none': {
+                        'closed_loop_all': {
+                            'success': 73.0 + idx + (0.5 if ck == 'best' else 0.0),
+                            'precision': 85.0 + idx,
+                            'mean_err': 0.42,
+                            'median_err': 0.25,
+                            'p90_err': 0.72,
+                            'p95_err': 0.91,
+                            'lost_gt2m_frames': 12,
+                        },
+                        'closed_loop_nonzero_echo': {'p95_err': 0.85},
+                        'closed_loop_zero_echo': {'success': 55.0, 'precision': 68.0},
+                        'single_step_all': {'success': 81.0, 'precision': 93.0},
+                        'fps': 68.0 + idx * 4.0,
+                        'diagnostics': {'s0_tau': 4.1, 's0_anisotropy_ratio': 2.8, 's0_no_match_rate': 0.07, 's0_offset_norm_m': 0.4},
+                    }
+                }
+                if ck in ('ep80', 'best'):
+                    for iv, drop in (('iso_area', -1.2), ('rot90', -2.4), ('shuffle_angle', -1.8)):
+                        runs[iv] = {
+                            'closed_loop_all': {
+                                'success': 73.0 + idx + drop,
+                                'precision': 85.0 + idx + drop,
+                                'p95_err': 1.15,
+                            }
+                        }
+                with open(os.path.join(eval_dir, f'{arm}_{ck}_test.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'split': 'test', 'checkpoint': f'{ck}.pth', 'runs': runs}, f)
+
+            with open(os.path.join(pf_dir, f'{arm}_best_test_per_frame.csv'), 'w', encoding='utf-8') as f:
+                f.write('tracklet_id,frame_id,n_target_pts,cl_iou,cl_dist_m,ss_iou,ss_dist_m\n')
+                for tid in (0, 4, 106):
+                    for fid in range(10):
+                        pts = 0 if fid == 3 else (5 if fid == 4 else (25 if fid == 5 else 80))
+                        dist = 2.3 if (tid == 4 and fid == 5) else 0.22
+                        f.write(f'{tid},{fid},{pts},0.78,{dist},0.82,0.18\n')
+
+        res = ana_mod.run_analysis(tmp)
+        for fn in (
+            'train_val_curves.csv',
+            'summary_main_table.csv',
+            'causal_interventions_table.csv',
+            'tracklet_anatomy_table.csv',
+            'density_stratified_table.csv',
+            'Three_Schemes_Analysis_Report.md',
+        ):
+            assert os.path.exists(os.path.join(res['analysis_dir'], fn)), f'Missing {fn}'
+        print(f'[PASS] analysis pipeline synthetic test (tables=5, figs={len(res["fig_paths"])}, report=OK)')
 
 
 if __name__ == '__main__':
@@ -298,4 +385,5 @@ if __name__ == '__main__':
     test_forward_backward_amp_and_gradients(dev)
     test_causal_direction_interventions_all_three_schemes(dev)
     test_100ep_configs_syntax_and_policy()
+    test_analysis_pipeline_synthetic()
     print('\nAll Three-Scheme Gaussian-STFA v2 unit tests passed!')

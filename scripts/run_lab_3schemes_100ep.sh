@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Isolated, multi-user-safe 100-epoch runner for Gaussian-STFA v2 (Schemes 1, 2, 3) on Lab Server.
 #
-# Safety guarantees for shared lab server:
-#   - Requires explicit GPU_ID and KITTI_DATA_DIR; refuses to run if target GPU already has >1000 MiB used
-#     (unless ALLOW_SHARED_GPU=1 is explicitly set).
-#   - Never modifies system packages, shared conda envs, or other users' processes.
-#   - Bounded checkpoints (interval=10, max_keep_ckpts=2, save_last=True, save_best='precision').
-#   - Crash-resumable via --resume if interrupted.
+# Retention & Analysis guarantees:
+#   - Saves ONLY lightweight milestones at Ep30, Ep60, Ep80 + best_precision (+ last.pth for crash resume).
+#   - Evaluates Ep30, Ep60, Ep80, and Best on Valid (17-18) & Test (19-20), running 4-way causal direction
+#     interventions & per-frame CSV exports on Ep80 and Best.
+#   - Automatically generates analysis CSV tables (curves, main, causal, tracklet anatomy, density bins),
+#     4 publication-ready PNG figures, and Three_Schemes_Analysis_Report.md.
 #
 # Usage example (inside tmux):
 #   GPU_ID=0 KITTI_DATA_DIR=/path/to/kitti/training PYTHON_BIN=/path/to/conda/envs/siammo/bin/python \
@@ -42,7 +42,7 @@ echo "[LabRunner] WORK_ROOT  : ${WORK_ROOT}"
 echo "[LabRunner] BATCH_SIZE : ${BATCH_SIZE} | SEED=${SEED}"
 echo "============================================================"
 
-# 1. Multi-user GPU occupancy safety check (queries physical GPU_ID directly)
+# 1. Multi-user GPU occupancy safety check
 if command -v nvidia-smi >/dev/null 2>&1; then
   USED_MIB="$(nvidia-smi -i "${GPU_ID}" --query-gpu=memory.used --format=csv,noheader,nounits | head -n 1 | tr -d ' ')"
   echo "[LabRunner] Physical GPU ${GPU_ID} current memory used: ${USED_MIB} MiB"
@@ -52,8 +52,8 @@ if command -v nvidia-smi >/dev/null 2>&1; then
   fi
 fi
 
-# 2. Disk space pre-check (require at least 10 GB free on WORK_ROOT filesystem)
-mkdir -p "${WORK_ROOT}/eval_json" "${WORK_ROOT}/logs"
+# 2. Disk space pre-check (require at least 10 GiB free)
+mkdir -p "${WORK_ROOT}/eval_json" "${WORK_ROOT}/per_frame" "${WORK_ROOT}/logs"
 FREE_KB="$(df -Pk "${WORK_ROOT}" | awk 'NR==2 {print $4}')"
 echo "[LabRunner] Free disk on WORK_ROOT: $((FREE_KB / 1024 / 1024)) GiB"
 if (( FREE_KB < 10485760 )); then
@@ -61,7 +61,7 @@ if (( FREE_KB < 10485760 )); then
   exit 1
 fi
 
-# 3. Pre-flight unit tests (fast sanity check before 100-epoch training)
+# 3. Pre-flight unit tests
 echo "[LabRunner] Running pre-flight unit tests..."
 "${PYTHON_BIN}" -B tests/test_checkpoint_policy.py
 "${PYTHON_BIN}" -B tests/test_gaussian_stfa.py
@@ -73,7 +73,7 @@ ARMS=(
   "scheme3_sparse_gmm:configs/gaussian_stfa_v2/kitti_car_scheme3_sparse_gmm_100ep.py"
 )
 
-# 4. Sequential 100-epoch training + Valid/Test + 4-way causal intervention evaluation
+# 4. Sequential 100-epoch training + Ep30/60/80/Best evaluation
 for entry in "${ARMS[@]}"; do
   ARM="${entry%%:*}"
   CFG="${entry#*:}"
@@ -81,14 +81,14 @@ for entry in "${ARMS[@]}"; do
   mkdir -p "${ARM_DIR}"
 
   if [[ -f "${ARM_DIR}/epoch_100.pth" ]]; then
-    echo "[LabRunner] ${ARM} already has epoch_100.pth, skipping training."
+    echo "[LabRunner] ${ARM} already finished (epoch_100.pth present), skipping training."
   else
     RESUME_FLAG=()
     if [[ -f "${ARM_DIR}/last_checkpoint" ]]; then
       echo "[LabRunner] Resuming ${ARM} from last_checkpoint..."
       RESUME_FLAG=(--resume)
     fi
-    echo "[LabRunner] >>> Training ${ARM} (100 epochs) with ${CFG} ..."
+    echo "[LabRunner] >>> Training ${ARM} (100 epochs, saving 30/60/80 + best) with ${CFG} ..."
     "${PYTHON_BIN}" -u train.py "${CFG}" \
       --work-dir "${ARM_DIR}" \
       --seed "${SEED}" \
@@ -96,17 +96,29 @@ for entry in "${ARMS[@]}"; do
       2>&1 | tee -a "${WORK_ROOT}/logs/train_${ARM}.log"
   fi
 
-  # Evaluate resolved checkpoints (ep100 + best)
+  # Evaluate Ep30, Ep60, Ep80, and Best checkpoints
   while IFS=$'\t' read -r CK_TAG CK_PATH; do
     [[ -z "${CK_TAG}" || -z "${CK_PATH}" ]] && continue
+
+    # Full 4-way causal interventions + per-frame export on ep80 and best; fast 'none' on ep30 and ep60
+    if [[ "${CK_TAG}" == "ep80" || "${CK_TAG}" == "best" ]]; then
+      IVS=(none iso_area rot90 shuffle_angle)
+      PF_VAL=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_val_per_frame.csv")
+      PF_TEST=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_test_per_frame.csv")
+    else
+      IVS=(none)
+      PF_VAL=()
+      PF_TEST=()
+    fi
 
     OUT_VAL="${WORK_ROOT}/eval_json/${ARM}_${CK_TAG}_val.json"
     if [[ ! -f "${OUT_VAL}" ]]; then
       "${PYTHON_BIN}" -u eval_ablation.py "${CFG}" "${CK_PATH}" \
         --split val \
-        --interventions none iso_area rot90 shuffle_angle \
+        --interventions "${IVS[@]}" \
         --seed "${SEED}" \
         --out "${OUT_VAL}" \
+        "${PF_VAL[@]}" \
         2>&1 | tee -a "${WORK_ROOT}/logs/eval_${ARM}.log"
     fi
 
@@ -114,19 +126,16 @@ for entry in "${ARMS[@]}"; do
     if [[ ! -f "${OUT_TEST}" ]]; then
       "${PYTHON_BIN}" -u eval_ablation.py "${CFG}" "${CK_PATH}" \
         --split test \
-        --interventions none iso_area rot90 shuffle_angle \
+        --interventions "${IVS[@]}" \
         --seed "${SEED}" \
         --out "${OUT_TEST}" \
+        "${PF_TEST[@]}" \
         2>&1 | tee -a "${WORK_ROOT}/logs/eval_${ARM}.log"
     fi
   done < <("${PYTHON_BIN}" scripts/eval_3schemes_suite.py --mode resolve-ckpts --work-dir "${ARM_DIR}")
 done
 
-# 5. Generate unified Markdown & CSV report
-"${PYTHON_BIN}" scripts/eval_3schemes_suite.py \
-  --mode summarize \
-  --eval-root "${WORK_ROOT}/eval_json" \
-  --out-md "${WORK_ROOT}/Three_Schemes_100ep_Report.md" \
-  --out-csv "${WORK_ROOT}/Three_Schemes_100ep_Summary.csv"
+# 5. Generate full analysis tables, 4 PNG figures, and Markdown report
+"${PYTHON_BIN}" scripts/analyze_3schemes.py --work-root "${WORK_ROOT}"
 
-echo "[LabRunner] ALL THREE SCHEMES COMPLETED! Summary saved to ${WORK_ROOT}/Three_Schemes_100ep_Report.md"
+echo "[LabRunner] ALL THREE SCHEMES COMPLETED! Report: ${WORK_ROOT}/analysis/Three_Schemes_Analysis_Report.md"

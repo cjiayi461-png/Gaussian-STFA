@@ -52,6 +52,24 @@ class _SingleGPUBatchNorm(nn.BatchNorm1d):
             raise ValueError(f'expected at least 2D input (got {input.dim()}D input)')
 
 
+class MilestoneCheckpointHook(Hook):
+    """Save lightweight state_dict-only checkpoints at selected milestone epochs (e.g. 30, 60, 80)."""
+
+    def __init__(self, milestones=(30, 60, 80)):
+        self.milestones = tuple(int(m) for m in milestones)
+
+    def after_train_epoch(self, runner):
+        ep = runner.epoch + 1
+        if ep not in self.milestones:
+            return
+        model = runner.model.module if hasattr(runner.model, 'module') else runner.model
+        ms_path = osp.join(runner.work_dir, f'milestone_epoch_{ep}.pth')
+        tmp_path = ms_path + '.part'
+        torch.save({'meta': {'epoch': ep}, 'state_dict': model.state_dict()}, tmp_path)
+        os.replace(tmp_path, ms_path)
+        runner.logger.info(f'[MilestoneCheckpoint] Saved lightweight state_dict: {ms_path}')
+
+
 class GaussianSTFADiagHook(Hook):
     """Log Gaussian-STFA saturation, no-match rate, anisotropy, and offset diagnostics."""
 
@@ -135,6 +153,9 @@ def main():
     test_evaluator = Evaluator(TrackAccuracy())
 
     custom_hooks = [GaussianSTFADiagHook(interval=50)]
+    milestones = cfg.get('milestone_epochs', None)
+    if milestones:
+        custom_hooks.append(MilestoneCheckpointHook(milestones=milestones))
 
     runner = Runner(
         model=cfg.model,

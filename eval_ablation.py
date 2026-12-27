@@ -1,4 +1,5 @@
 import argparse
+import csv
 import json
 import os
 import os.path as osp
@@ -31,8 +32,10 @@ def compute_success_precision(overlaps, distances, n=21, max_accuracy=2.0, max_o
         precision=precision,
         count=int(overlaps.size),
         mean_err=float(distances.mean()),
+        median_err=float(np.median(distances)),
         p90_err=float(np.percentile(distances, 90)),
         p95_err=float(np.percentile(distances, 95)),
+        lost_gt2m_frames=int((distances > 2.0).sum()),
     )
 
 
@@ -42,7 +45,7 @@ def count_points_in_box(pc, box):
 
 
 @torch.no_grad()
-def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=None):
+def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=None, collect_per_frame=False):
     model.eval()
     cl_ious, cl_dists = [], []
     cl_zero_ious, cl_zero_dists = [], []
@@ -52,6 +55,7 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
     ss_zero_ious, ss_zero_dists = [], []
     ss_nonzero_ious, ss_nonzero_dists = [], []
 
+    per_frame_rows = []
     diag_accum = {}
     diag_steps = 0
     total_infer_time = 0.0
@@ -85,6 +89,7 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
                 results_bbs.append(this_bb)
                 iou = 1.0
                 dist = 0.0
+                s_iou, s_dist = 1.0, 0.0
             else:
                 # 1. Closed-loop tracking step
                 data_dict, ref_bb = model.build_input_dict(sequence, frame_id, results_bbs)
@@ -115,6 +120,7 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
                 dist = estimateAccuracy(this_bb, pred_bb, dim=3, up_axis=[0, 0, 1])
 
                 # 2. Single-step localization on identical GT-cropped input
+                s_iou, s_dist = float('nan'), float('nan')
                 if eval_single_step:
                     gt_prev_bb = sequence[frame_id - 1]['3d_bbox']
                     ss_dict, ss_ref = model.build_input_dict(sequence, frame_id, [gt_prev_bb])
@@ -144,6 +150,18 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
 
             cl_ious.append(iou)
             cl_dists.append(dist)
+            if collect_per_frame:
+                per_frame_rows.append(
+                    {
+                        'tracklet_id': idx,
+                        'frame_id': frame_id,
+                        'n_target_pts': n_target_pts,
+                        'cl_iou': round(float(iou), 5),
+                        'cl_dist_m': round(float(dist), 5),
+                        'ss_iou': '' if np.isnan(s_iou) else round(float(s_iou), 5),
+                        'ss_dist_m': '' if np.isnan(s_dist) else round(float(s_dist), 5),
+                    }
+                )
             if frame_id > 0:
                 if n_target_pts == 0:
                     cl_zero_ious.append(iou)
@@ -171,6 +189,8 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
             ss_nonzero_ious, ss_nonzero_dists
         )
         report['single_step_zero_echo'] = compute_success_precision(ss_zero_ious, ss_zero_dists)
+    if collect_per_frame:
+        report['_per_frame_rows'] = per_frame_rows
     return report
 
 
@@ -191,6 +211,11 @@ def parse_args():
     parser.add_argument('--no-single-step', action='store_true')
     parser.add_argument('--max-tracklets', type=int, default=None)
     parser.add_argument('--out', default=None, help='Output JSON path')
+    parser.add_argument(
+        '--save-per-frame',
+        default=None,
+        help='Optional CSV path to save per-frame metrics for intervention="none"',
+    )
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--cfg-options', nargs='+', action=DictAction)
     return parser.parse_args()
@@ -235,12 +260,25 @@ def main():
             continue
 
         print(f'\n=== Evaluating intervention: {iv} (split={args.split}) ===')
+        want_pf = bool(args.save_per_frame) and (iv == 'none')
         res = evaluate_model(
             model,
             test_sampler,
             eval_single_step=not args.no_single_step,
             max_tracklets=args.max_tracklets,
+            collect_per_frame=want_pf,
         )
+        pf_rows = res.pop('_per_frame_rows', None)
+        if want_pf and pf_rows is not None:
+            os.makedirs(osp.dirname(osp.abspath(args.save_per_frame)), exist_ok=True)
+            with open(args.save_per_frame, 'w', newline='', encoding='utf-8') as f:
+                w = csv.DictWriter(
+                    f,
+                    fieldnames=['tracklet_id', 'frame_id', 'n_target_pts', 'cl_iou', 'cl_dist_m', 'ss_iou', 'ss_dist_m'],
+                )
+                w.writeheader()
+                w.writerows(pf_rows)
+            print(f'Saved {len(pf_rows)} per-frame records to {args.save_per_frame}')
         all_results['runs'][iv] = res
         cl = res['closed_loop_all']
         print(
