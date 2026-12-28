@@ -7,15 +7,15 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export TMPDIR="/2TB/cjy/tmp"
 export TEMP="/2TB/cjy/tmp"
 export TMP="/2TB/cjy/tmp"
-export TORCH_HOME="/2TB/cjy/cache/torch"
-export HF_HOME="/2TB/cjy/cache/hf"
-export MODELSCOPE_CACHE="/2TB/cjy/cache/modelscope"
-export MPLCONFIGDIR="/2TB/cjy/cache/mpl"
-export XDG_CACHE_HOME="/2TB/cjy/cache/xdg"
-export PYTHONPYCACHEPREFIX="/2TB/cjy/cache/pycache"
+export XDG_CACHE_HOME="/2TB/cjy/.cache"
+export TORCH_HOME="/2TB/cjy/.cache/torch"
+export HF_HOME="/2TB/cjy/.cache/hf"
+export MODELSCOPE_CACHE="/2TB/cjy/ms_cache"
+export MPLCONFIGDIR="/2TB/cjy/.cache/matplotlib"
+export PYTHONPYCACHEPREFIX="/2TB/cjy/.cache/pycache"
 
-mkdir -p "$TMPDIR" "$TORCH_HOME" "$HF_HOME" "$MODELSCOPE_CACHE" "$MPLCONFIGDIR" \
-         "$XDG_CACHE_HOME" "$PYTHONPYCACHEPREFIX" \
+mkdir -p "$TMPDIR" "$XDG_CACHE_HOME" "$TORCH_HOME" "$HF_HOME" "$MODELSCOPE_CACHE" "$MPLCONFIGDIR" \
+         "$PYTHONPYCACHEPREFIX" \
          "/2TB/cjy/ms_cache" "/2TB/cjy/logs" "/2TB/cjy/logs/Gaussian-STFA" "/2TB/cjy/work_dirs/Gaussian-STFA"
 
 PID_FILE="/2TB/cjy/ms_cache/watch_up_gaussian_stfa.pid"

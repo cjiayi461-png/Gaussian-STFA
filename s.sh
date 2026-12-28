@@ -11,7 +11,11 @@ fi
 
 echo ""
 echo "================ 2. Live Processes ==============="
-ps -eo pid,ppid,etime,cmd | grep -E "(_fe_gpu_worker\.sh|train\.py|eval_ablation\.py|watch_up\.py)" | grep -v "grep -E" || echo "(no active training or watch_up processes)"
+ps -eo pid,ppid,etime,cmd | grep -E "(_fe_gpu_worker\.sh|run_lab_3schemes|train\.py|eval_ablation\.py|watch_up\.py)" | grep -v "grep -E" || echo "(no active training or watch_up processes)"
+echo ""
+echo "================ 2b. Disk & Mount Health ========="
+df -h / /2TB 2>/dev/null | head -n 4
+mount | grep ' on / ' 2>/dev/null || true
 
 echo ""
 echo "================ 3. Arm Queue Progress ==========="
@@ -38,6 +42,11 @@ for LF in $(ls -1t /2TB/cjy/logs/Gaussian-STFA/fe3dgs_gpu*.log 2>/dev/null | hea
   echo "--- ${LF} ---"
   tail -n 8 "${LF}"
 done
+
+if [[ -f "/2TB/cjy/Gaussian-STFA/run.log" ]]; then
+  echo "--- /2TB/cjy/Gaussian-STFA/run.log ---"
+  tail -n 5 "/2TB/cjy/Gaussian-STFA/run.log"
+fi
 
 if [[ -f "/2TB/cjy/logs/watch_up.log" ]]; then
   echo "--- /2TB/cjy/logs/watch_up.log ---"

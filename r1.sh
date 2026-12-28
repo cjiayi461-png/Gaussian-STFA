@@ -6,11 +6,12 @@ export CUDA_VISIBLE_DEVICES=1
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export TMPDIR="/2TB/cjy/tmp"
-export TORCH_HOME="/2TB/cjy/cache/torch"
-export HF_HOME="/2TB/cjy/cache/hf"
-export MODELSCOPE_CACHE="/2TB/cjy/cache/modelscope"
-export MPLCONFIGDIR="/2TB/cjy/cache/mpl"
-mkdir -p "$TMPDIR" "$TORCH_HOME" "$HF_HOME" "$MODELSCOPE_CACHE" "$MPLCONFIGDIR" \
+export XDG_CACHE_HOME="/2TB/cjy/.cache"
+export TORCH_HOME="/2TB/cjy/.cache/torch"
+export HF_HOME="/2TB/cjy/.cache/hf"
+export MODELSCOPE_CACHE="/2TB/cjy/ms_cache"
+export MPLCONFIGDIR="/2TB/cjy/.cache/matplotlib"
+mkdir -p "$TMPDIR" "$XDG_CACHE_HOME" "$TORCH_HOME" "$HF_HOME" "$MODELSCOPE_CACHE" "$MPLCONFIGDIR" \
          "/2TB/cjy/logs/Gaussian-STFA" "/2TB/cjy/work_dirs/Gaussian-STFA" "/2TB/cjy/ms_cache"
 
 if command -v nvidia-smi >/dev/null 2>&1; then

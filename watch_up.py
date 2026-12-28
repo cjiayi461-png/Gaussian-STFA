@@ -79,6 +79,8 @@ def discover_scan_roots(repo_root: str, extra_roots):
     candidates = [
         ('/2TB/cjy/work_dirs/Gaussian-STFA', REPO_NAME),
         ('/2TB/cjy/logs/Gaussian-STFA', f'{REPO_NAME}/logs'),
+        ('/2TB/cjy/Gaussian-STFA/work_dirs', REPO_NAME),
+        ('/2TB/cjy/Gaussian-STFA-FE/work_dirs', 'Gaussian-STFA-FE'),
         (osp.join(repo_root, 'work_dirs'), REPO_NAME),
         (osp.join(repo_root, 'outputs'), f'{REPO_NAME}/outputs'),
     ]

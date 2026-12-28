@@ -11,27 +11,26 @@ export CUDA_VISIBLE_DEVICES="${GPU_SLOT}"
 export TMPDIR="/2TB/cjy/tmp"
 export TEMP="/2TB/cjy/tmp"
 export TMP="/2TB/cjy/tmp"
-export TORCH_HOME="/2TB/cjy/cache/torch"
-export HF_HOME="/2TB/cjy/cache/hf"
-export MODELSCOPE_CACHE="/2TB/cjy/cache/modelscope"
-export MPLCONFIGDIR="/2TB/cjy/cache/mpl"
-export XDG_CACHE_HOME="/2TB/cjy/cache/xdg"
-export PYTHONPYCACHEPREFIX="/2TB/cjy/cache/pycache"
-export KITTI_CACHE_DIR="/2TB/cjy/cache/kitti_preload"
+export XDG_CACHE_HOME="/2TB/cjy/.cache"
+export TORCH_HOME="/2TB/cjy/.cache/torch"
+export HF_HOME="/2TB/cjy/.cache/hf"
+export MPLCONFIGDIR="/2TB/cjy/.cache/matplotlib"
+export MODELSCOPE_CACHE="/2TB/cjy/ms_cache"
+export PYTHONPYCACHEPREFIX="/2TB/cjy/.cache/pycache"
+export KITTI_CACHE_DIR="/2TB/cjy/.cache/kitti_preload"
 export SIAMMO_BATCH_SIZE="${SIAMMO_BATCH_SIZE:-128}"
 export OMP_NUM_THREADS=4
 export MKL_NUM_THREADS=4
 
-mkdir -p "$TMPDIR" "$TORCH_HOME" "$HF_HOME" "$MODELSCOPE_CACHE" "$MPLCONFIGDIR" \
-         "$XDG_CACHE_HOME" "$PYTHONPYCACHEPREFIX" "$KITTI_CACHE_DIR" \
+mkdir -p "$TMPDIR" "$XDG_CACHE_HOME" "$TORCH_HOME" "$HF_HOME" "$MPLCONFIGDIR" \
+         "$MODELSCOPE_CACHE" "$PYTHONPYCACHEPREFIX" "$KITTI_CACHE_DIR" \
          "/2TB/cjy/work_dirs/Gaussian-STFA" "/2TB/cjy/logs/Gaussian-STFA" "/2TB/cjy/ms_cache"
 
-# Clean polluted LD_LIBRARY_PATH and activate /2TB/cjy/envs/stfa_cjy
+# Clean polluted LD_LIBRARY_PATH (must remain empty to prevent PyTorch segfault!) and activate stfa_cjy hooks
 unset LD_LIBRARY_PATH
 ENV_PREFIX="/2TB/cjy/envs/stfa_cjy"
 export CONDA_PREFIX="${ENV_PREFIX}"
 export PATH="${ENV_PREFIX}/bin:${PATH}"
-export LD_LIBRARY_PATH="${ENV_PREFIX}/lib"
 set +u
 if [[ -d "${ENV_PREFIX}/etc/conda/activate.d" ]]; then
   for _hook in "${ENV_PREFIX}"/etc/conda/activate.d/*.sh; do
@@ -39,24 +38,22 @@ if [[ -d "${ENV_PREFIX}/etc/conda/activate.d" ]]; then
   done
 fi
 set -u
+unset LD_LIBRARY_PATH
 PYTHON_BIN="${ENV_PREFIX}/bin/python"
 
-# Auto-resolve /2TB/cjy/kitti_link (whether pointing to kitti root or kitti/training)
-if [[ -d "/2TB/cjy/kitti_link/velodyne" ]]; then
-  export KITTI_DATA_DIR="/2TB/cjy/kitti_link"
-elif [[ -d "/2TB/cjy/kitti_link/training/velodyne" ]]; then
-  export KITTI_DATA_DIR="/2TB/cjy/kitti_link/training"
-else
-  export KITTI_DATA_DIR="/2TB/cjy/kitti_link"
-fi
+# Always point KITTI_DATA_DIR to /2TB/cjy/kitti_link (never write cache into shared /2TB/kitti/training)
+export KITTI_DATA_DIR="/2TB/cjy/kitti_link"
 
 ulimit -Sn 65536 2>/dev/null || true
 SEED=42
 
 echo "=================================================================="
 echo "[FE-Worker] Started at $(date '+%F %T') | PID=$$ | GPU=${GPU_SLOT} (CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES})"
-echo "[FE-Worker] PYTHON=${PYTHON_BIN} | KITTI_DATA_DIR=${KITTI_DATA_DIR}"
+echo "[FE-Worker] LD=[${LD_LIBRARY_PATH:-}] TMPDIR=${TMPDIR} PYTHON=${PYTHON_BIN} KITTI_DATA_DIR=${KITTI_DATA_DIR}"
 echo "=================================================================="
+
+# Quick CUDA health pre-check (critical for GPU 1 stability check before heavy load)
+"${PYTHON_BIN}" -B -c "import torch; assert torch.cuda.is_available(); x=torch.randn(1000,1000,device='cuda').sum().item(); print(f'[CUDA Pre-check OK] torch={torch.__version__} sum={x:.2f}')"
 
 "${PYTHON_BIN}" -B tests/test_frontend_3dgs.py
 
