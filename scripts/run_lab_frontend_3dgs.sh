@@ -13,6 +13,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
+export PYTHONPATH="$(pwd):${PYTHONPATH:-}"
 
 : "${GPU_ID:?ERROR: Please explicitly set GPU_ID (e.g. GPU_ID=1) to avoid disturbing running jobs!}"
 : "${KITTI_DATA_DIR:?ERROR: Please set KITTI_DATA_DIR=/path/to/kitti/training}"
@@ -121,12 +122,12 @@ run_category() {
   local CAND_CSV="${WORK_ROOT}/per_frame/arm3_method_b_3dgs_best_test_per_frame.csv"
   local BASE0_CSV="${WORK_ROOT}/per_frame/arm0_hard_mean_best_test_per_frame.csv"
   local BASE2_CSV="${WORK_ROOT}/per_frame/arm2_ctrl_b0_trilinear_best_test_per_frame.csv"
-  if [[ -f "${CAND_CSV}" && -f "${BASE0_CSV}" ]]; then
+  if [[ ! -f "${WORK_ROOT}/probes/box_decompose_3dgs_vs_orig.json" && -f "${CAND_CSV}" && -f "${BASE0_CSV}" ]]; then
     "${PYTHON_BIN}" scripts/probe_frontend_3dgs.py box-decompose \
       --base-csv "${BASE0_CSV}" --cand-csv "${CAND_CSV}" \
       --out "${WORK_ROOT}/probes/box_decompose_3dgs_vs_orig.json"
   fi
-  if [[ -f "${CAND_CSV}" && -f "${BASE2_CSV}" ]]; then
+  if [[ ! -f "${WORK_ROOT}/probes/box_decompose_3dgs_vs_trilinear.json" && -f "${CAND_CSV}" && -f "${BASE2_CSV}" ]]; then
     "${PYTHON_BIN}" scripts/probe_frontend_3dgs.py box-decompose \
       --base-csv "${BASE2_CSV}" --cand-csv "${CAND_CSV}" \
       --out "${WORK_ROOT}/probes/box_decompose_3dgs_vs_trilinear.json"

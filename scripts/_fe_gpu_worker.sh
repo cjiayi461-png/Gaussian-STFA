@@ -6,6 +6,7 @@ set -euo pipefail
 GPU_SLOT="${1:?Missing GPU slot}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
+export PYTHONPATH="$(pwd):${PYTHONPATH:-}"
 
 export CUDA_VISIBLE_DEVICES="${GPU_SLOT}"
 export TMPDIR="/2TB/cjy/tmp"
@@ -91,9 +92,19 @@ claim_arm() {
   return 1
 }
 
+resolve_work_root() {
+  local CAT="$1"
+  if [[ "${REPO_ROOT}" == /2TB/cjy/* ]]; then
+    echo "${REPO_ROOT}/work_dirs/frontend_3dgs_${CAT}_100ep"
+  else
+    echo "/2TB/cjy/work_dirs/Gaussian-STFA-FE/frontend_3dgs_${CAT}_100ep"
+  fi
+}
+
 try_finalize_category() {
   local CAT="$1"
-  local WORK_ROOT="/2TB/cjy/work_dirs/Gaussian-STFA/fe3dgs_${CAT}_100ep"
+  local WORK_ROOT
+  WORK_ROOT="$(resolve_work_root "${CAT}")"
   for A in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
     [[ -f "${WORK_ROOT}/${A}/.eval_done" ]] || return 0
   done
@@ -104,12 +115,12 @@ try_finalize_category() {
     local CAND_CSV="${WORK_ROOT}/per_frame/arm3_method_b_3dgs_best_test_per_frame.csv"
     local BASE0_CSV="${WORK_ROOT}/per_frame/arm0_hard_mean_best_test_per_frame.csv"
     local BASE2_CSV="${WORK_ROOT}/per_frame/arm2_ctrl_b0_trilinear_best_test_per_frame.csv"
-    if [[ -f "${CAND_CSV}" && -f "${BASE0_CSV}" ]]; then
+    if [[ ! -f "${WORK_ROOT}/probes/box_decompose_3dgs_vs_orig.json" && -f "${CAND_CSV}" && -f "${BASE0_CSV}" ]]; then
       "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py box-decompose \
         --base-csv "${BASE0_CSV}" --cand-csv "${CAND_CSV}" \
         --out "${WORK_ROOT}/probes/box_decompose_3dgs_vs_orig.json"
     fi
-    if [[ -f "${CAND_CSV}" && -f "${BASE2_CSV}" ]]; then
+    if [[ ! -f "${WORK_ROOT}/probes/box_decompose_3dgs_vs_trilinear.json" && -f "${CAND_CSV}" && -f "${BASE2_CSV}" ]]; then
       "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py box-decompose \
         --base-csv "${BASE2_CSV}" --cand-csv "${CAND_CSV}" \
         --out "${WORK_ROOT}/probes/box_decompose_3dgs_vs_trilinear.json"
@@ -121,7 +132,7 @@ try_finalize_category() {
 
 for item in "${TASKS[@]}"; do
   IFS=':' read -r CAT ARM CFG <<< "${item}"
-  WORK_ROOT="/2TB/cjy/work_dirs/Gaussian-STFA/fe3dgs_${CAT}_100ep"
+  WORK_ROOT="$(resolve_work_root "${CAT}")"
   ARM_DIR="${WORK_ROOT}/${ARM}"
   mkdir -p "${ARM_DIR}" "${WORK_ROOT}/eval_json" "${WORK_ROOT}/per_frame" "${WORK_ROOT}/probes"
 

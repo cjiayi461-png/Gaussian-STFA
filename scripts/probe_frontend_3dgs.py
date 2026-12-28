@@ -20,7 +20,12 @@ import json
 import math
 import os
 import os.path as osp
+import sys
 from pathlib import Path
+
+REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 import numpy as np
 import torch
