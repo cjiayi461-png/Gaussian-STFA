@@ -9,3 +9,4 @@ from .SiamMo import SiamMo
 from .prob_siammo import ProbSiamMo
 from .simple_head import SimpleHead
 from .voxelnet import VoxelNet
+from .gaussian_voxelnet import GaussianVoxelNet

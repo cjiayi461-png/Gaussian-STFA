@@ -84,6 +84,9 @@ class GaussianSTFADiagHook(Hook):
         if hasattr(model, 'get_diagnostics'):
             diag.update(model.get_diagnostics())
         else:
+            backbone = getattr(model, 'backbone', None)
+            if backbone is not None and hasattr(backbone, 'get_diagnostics'):
+                diag.update(backbone.get_diagnostics())
             fuser = getattr(model, 'fuse', None)
             if fuser is not None and hasattr(fuser, 'get_diagnostics'):
                 diag.update(fuser.get_diagnostics())

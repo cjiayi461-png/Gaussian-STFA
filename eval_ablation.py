@@ -39,6 +39,11 @@ def compute_success_precision(overlaps, distances, n=21, max_accuracy=2.0, max_o
     )
 
 
+def _box_yaw_deg(box) -> float:
+    rot = box.rotation_matrix
+    return float(np.degrees(np.arctan2(rot[1, 0], rot[0, 0])))
+
+
 def count_points_in_box(pc, box):
     cropped = points_utils.crop_pc_oriented(pc, box, offset=0.0, scale=1.0)
     return int(cropped.nbr_points())
@@ -87,12 +92,15 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
 
             if frame_id == 0:
                 results_bbs.append(this_bb)
+                ref_bb_cur = this_bb
+                pred_bb_cur = this_bb
                 iou = 1.0
                 dist = 0.0
                 s_iou, s_dist = 1.0, 0.0
             else:
                 # 1. Closed-loop tracking step
                 data_dict, ref_bb = model.build_input_dict(sequence, frame_id, results_bbs)
+                ref_bb_cur = ref_bb
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
                 t0 = time.perf_counter()
@@ -102,9 +110,13 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
                 total_infer_time += time.perf_counter() - t0
                 total_infer_frames += 1
 
-                if hasattr(model.fuse, 'get_diagnostics'):
-                    d = model.fuse.get_diagnostics()
-                    for k, v in d.items():
+                step_diag = {}
+                if hasattr(model, 'backbone') and hasattr(model.backbone, 'get_diagnostics'):
+                    step_diag.update(model.backbone.get_diagnostics())
+                if hasattr(model, 'fuse') and hasattr(model.fuse, 'get_diagnostics'):
+                    step_diag.update(model.fuse.get_diagnostics())
+                if step_diag:
+                    for k, v in step_diag.items():
                         diag_accum[k] = diag_accum.get(k, 0.0) + v
                     diag_steps += 1
 
@@ -115,6 +127,7 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
                     use_z=True,
                     limit_box=False,
                 )
+                pred_bb_cur = pred_bb
                 results_bbs.append(pred_bb)
                 iou = estimateOverlap(this_bb, pred_bb, dim=3, up_axis=[0, 0, 1])
                 dist = estimateAccuracy(this_bb, pred_bb, dim=3, up_axis=[0, 0, 1])
@@ -151,6 +164,10 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
             cl_ious.append(iou)
             cl_dists.append(dist)
             if collect_per_frame:
+                meta = sequence[frame_id].get('meta', {})
+                scene_id = str(meta['scene']) if 'scene' in meta else ''
+                real_tid = int(meta['track_id']) if 'track_id' in meta else idx
+                real_fid = int(meta['frame']) if 'frame' in meta else frame_id
                 per_frame_rows.append(
                     {
                         'tracklet_id': idx,
@@ -160,6 +177,24 @@ def evaluate_model(model, test_sampler, eval_single_step=True, max_tracklets=Non
                         'cl_dist_m': round(float(dist), 5),
                         'ss_iou': '' if np.isnan(s_iou) else round(float(s_iou), 5),
                         'ss_dist_m': '' if np.isnan(s_dist) else round(float(s_dist), 5),
+                        'scene': scene_id,
+                        'real_track_id': real_tid,
+                        'real_frame_id': real_fid,
+                        'gt_x': round(float(this_bb.center[0]), 5),
+                        'gt_y': round(float(this_bb.center[1]), 5),
+                        'gt_z': round(float(this_bb.center[2]), 5),
+                        'gt_w': round(float(this_bb.wlh[0]), 5),
+                        'gt_l': round(float(this_bb.wlh[1]), 5),
+                        'gt_h': round(float(this_bb.wlh[2]), 5),
+                        'gt_yaw_deg': round(_box_yaw_deg(this_bb), 4),
+                        'pred_x': round(float(pred_bb_cur.center[0]), 5),
+                        'pred_y': round(float(pred_bb_cur.center[1]), 5),
+                        'pred_z': round(float(pred_bb_cur.center[2]), 5),
+                        'pred_yaw_deg': round(_box_yaw_deg(pred_bb_cur), 4),
+                        'ref_x': round(float(ref_bb_cur.center[0]), 5),
+                        'ref_y': round(float(ref_bb_cur.center[1]), 5),
+                        'ref_z': round(float(ref_bb_cur.center[2]), 5),
+                        'ref_yaw_deg': round(_box_yaw_deg(ref_bb_cur), 4),
                     }
                 )
             if frame_id > 0:
@@ -269,13 +304,10 @@ def main():
             collect_per_frame=want_pf,
         )
         pf_rows = res.pop('_per_frame_rows', None)
-        if want_pf and pf_rows is not None:
+        if want_pf and pf_rows is not None and len(pf_rows) > 0:
             os.makedirs(osp.dirname(osp.abspath(args.save_per_frame)), exist_ok=True)
             with open(args.save_per_frame, 'w', newline='', encoding='utf-8') as f:
-                w = csv.DictWriter(
-                    f,
-                    fieldnames=['tracklet_id', 'frame_id', 'n_target_pts', 'cl_iou', 'cl_dist_m', 'ss_iou', 'ss_dist_m'],
-                )
+                w = csv.DictWriter(f, fieldnames=list(pf_rows[0].keys()))
                 w.writeheader()
                 w.writerows(pf_rows)
             print(f'Saved {len(pf_rows)} per-frame records to {args.save_per_frame}')
