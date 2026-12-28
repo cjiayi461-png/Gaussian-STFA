@@ -91,5 +91,78 @@ def test_watch_up_hierarchy_state_dedup_and_exclusions():
     print('[PASS] watch_up hierarchy, 10s stability flow, deduplication & exclusions verified')
 
 
+def test_defer_best_checkpoint_until_training_finished():
+    with tempfile.TemporaryDirectory() as tmp:
+        out_root = osp.join(tmp, 'Gaussian-STFA-FE')
+        arm1_dir = osp.join(out_root, 'frontend_3dgs_car_100ep', 'arm1_ctrl_a_geom')
+        arm2_dir = osp.join(out_root, 'frontend_3dgs_ped_100ep', 'arm3_method_b_3dgs')
+        os.makedirs(arm1_dir)
+        os.makedirs(arm2_dir)
+
+        best5 = osp.join(arm1_dir, 'best_precision_epoch_5.pth')
+        best15 = osp.join(arm1_dir, 'best_precision_epoch_15.pth')
+        ms40 = osp.join(arm1_dir, 'milestone_epoch_40.pth')
+        for p, payload in ((best5, b'b5'), (best15, b'b15'), (ms40, b'm40')):
+            with open(p, 'wb') as f:
+                f.write(payload)
+
+        state_file = osp.join(tmp, 'ms_cache', 'state.json')
+
+        # 1. Before epoch_100.pth / .eval_done: milestone_epoch_40 uploads, both best_*.pth are skipped
+        res1 = watch_up.run_single_scan(
+            repo_root=tmp,
+            uploader_bin='/nonexistent/u',
+            state_path=state_file,
+            extra_roots=[out_root],
+            stability_sec=0.05,
+            dry_run=True,
+        )
+        assert res1['uploaded'] == 1, f'Expected only milestone_epoch_40 uploaded, got {res1}'
+        st1 = watch_up.load_state(state_file)
+        assert 'Gaussian-STFA-FE/frontend_3dgs_car_100ep/arm1_ctrl_a_geom/milestone_epoch_40.pth' in st1
+        assert all('best_precision_epoch_' not in k for k in st1), f'best_*.pth leaked early: {list(st1.keys())}'
+
+        # 2. Simulate best_5 pruned by CheckpointHook, training finishes with epoch_100.pth
+        os.remove(best5)
+        ep100 = osp.join(arm1_dir, 'epoch_100.pth')
+        with open(ep100, 'wb') as f:
+            f.write(b'ep100')
+
+        res2 = watch_up.run_single_scan(
+            repo_root=tmp,
+            uploader_bin='/nonexistent/u',
+            state_path=state_file,
+            extra_roots=[out_root],
+            stability_sec=0.05,
+            dry_run=True,
+        )
+        assert res2['uploaded'] == 2, f'Expected epoch_100 + final best_15 uploaded, got {res2}'
+        st2 = watch_up.load_state(state_file)
+        assert 'Gaussian-STFA-FE/frontend_3dgs_car_100ep/arm1_ctrl_a_geom/best_precision_epoch_15.pth' in st2
+        assert 'Gaussian-STFA-FE/frontend_3dgs_car_100ep/arm1_ctrl_a_geom/epoch_100.pth' in st2
+        assert 'Gaussian-STFA-FE/frontend_3dgs_car_100ep/arm1_ctrl_a_geom/best_precision_epoch_5.pth' not in st2
+
+        # 3. Verify .eval_done also unlocks best_*.pth (and custom path:prefix extra-root)
+        best75 = osp.join(arm2_dir, 'best_precision_epoch_75.pth')
+        with open(best75, 'wb') as f:
+            f.write(b'b75')
+        with open(osp.join(arm2_dir, '.eval_done'), 'w', encoding='utf-8') as f:
+            f.write('2026-12-29 00:00:00\n')
+
+        res3 = watch_up.run_single_scan(
+            repo_root=tmp,
+            uploader_bin='/nonexistent/u',
+            state_path=state_file,
+            extra_roots=[f'{out_root}:CustomFE'],
+            stability_sec=0.05,
+            dry_run=True,
+        )
+        st3 = watch_up.load_state(state_file)
+        assert 'CustomFE/frontend_3dgs_ped_100ep/arm3_method_b_3dgs/best_precision_epoch_75.pth' in st3
+        assert res3['uploaded'] >= 1
+    print('[PASS] defer best_*.pth until epoch_100/.eval_done & Gaussian-STFA-FE / path:prefix routing verified')
+
+
 if __name__ == '__main__':
     test_watch_up_hierarchy_state_dedup_and_exclusions()
+    test_defer_best_checkpoint_until_training_finished()

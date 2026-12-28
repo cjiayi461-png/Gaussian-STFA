@@ -74,19 +74,56 @@ def is_eligible_file(fpath: str, fname: str) -> bool:
     return ext.lower() in ALLOWED_EXTS
 
 
+BEST_CKPT_EXTS = {'.pth', '.ckpt', '.pt'}
+TRAIN_DONE_MARKERS = ('epoch_100.pth', '.eval_done')
+
+
+def is_best_checkpoint(fname: str) -> bool:
+    if not fname.startswith('best_'):
+        return False
+    _, ext = osp.splitext(fname)
+    return ext.lower() in BEST_CKPT_EXTS
+
+
+def is_training_finished(dirpath: str) -> bool:
+    return any(osp.isfile(osp.join(dirpath, marker)) for marker in TRAIN_DONE_MARKERS)
+
+
+def _parse_extra_root(spec: str):
+    """Parse `--extra-root` accepting `path:prefix` or plain `path` (safe on Windows drive letters)."""
+    # Only treat ':' as prefix separator if it is not a Windows drive letter (index 1) and full string isn't an existing dir
+    sep_idx = spec.rfind(':')
+    if sep_idx > 1 and not osp.isdir(spec):
+        path_part = spec[:sep_idx]
+        prefix_part = spec[sep_idx + 1 :].strip().strip('/')
+        if prefix_part:
+            return path_part, prefix_part
+
+    parts = [p for p in spec.replace('\\', '/').split('/') if p]
+    if 'Gaussian-STFA-FE' in parts:
+        return spec, 'Gaussian-STFA-FE'
+    if 'Gaussian-STFA' in parts:
+        return spec, 'Gaussian-STFA'
+    return spec, REPO_NAME
+
+
 def discover_scan_roots(repo_root: str, extra_roots):
     """Return list of `(abs_root_dir, remote_prefix)` pairs deduplicated by realpath."""
+    repo_base = osp.basename(osp.realpath(repo_root)) if repo_root else REPO_NAME
+    local_prefix = repo_base if repo_base.startswith('Gaussian-STFA') else REPO_NAME
+
     candidates = [
         ('/2TB/cjy/work_dirs/Gaussian-STFA', REPO_NAME),
+        ('/2TB/cjy/work_dirs/Gaussian-STFA-FE', 'Gaussian-STFA-FE'),
         ('/2TB/cjy/logs/Gaussian-STFA', f'{REPO_NAME}/logs'),
         ('/2TB/cjy/Gaussian-STFA/work_dirs', REPO_NAME),
         ('/2TB/cjy/Gaussian-STFA-FE/work_dirs', 'Gaussian-STFA-FE'),
-        (osp.join(repo_root, 'work_dirs'), REPO_NAME),
-        (osp.join(repo_root, 'outputs'), f'{REPO_NAME}/outputs'),
+        (osp.join(repo_root, 'work_dirs'), local_prefix),
+        (osp.join(repo_root, 'outputs'), f'{local_prefix}/outputs'),
     ]
     for r in extra_roots or []:
         if r:
-            candidates.append((r, REPO_NAME))
+            candidates.append(_parse_extra_root(r))
 
     seen_real = set()
     roots = []
@@ -118,6 +155,9 @@ def collect_changed_candidates(roots, state: dict):
             for fname in sorted(filenames):
                 fpath = osp.join(dirpath, fname)
                 if not is_eligible_file(fpath, fname):
+                    continue
+                # Defer best_*.{pth,ckpt,pt} upload until training finishes in this directory
+                if is_best_checkpoint(fname) and not is_training_finished(dirpath):
                     continue
                 try:
                     st = os.stat(fpath, follow_symlinks=False)
