@@ -510,10 +510,9 @@ class PointToStride2Aggregator(nn.Module):
 class _GaussianSparseEncoder(nn.Module):
     """spconv SparseEncoder with stride-2 (`down1`) raw-point bypass hook."""
 
-    def __init__(self, sparse_shape, aggregator: PointToStride2Aggregator = None):
+    def __init__(self, sparse_shape):
         super().__init__()
         self.sparse_shape = sparse_shape
-        self.aggregator = aggregator
         norm_cfg = dict(type='SyncBN', eps=1e-3, momentum=0.01)
         self.conv1_1 = make_sparse_convmodule(
             3, 16, 3, norm_cfg=norm_cfg, padding=1, indice_key='subm1', conv_type='SubMConv3d'
@@ -553,7 +552,7 @@ class _GaussianSparseEncoder(nn.Module):
         )
         self.out = ConvModule(128 * 3, 128, 1, norm_cfg=norm_cfg)
 
-    def forward(self, voxel_features, coors, batch_size, raw_points=None):
+    def forward(self, voxel_features, coors, batch_size, raw_points=None, aggregator=None):
         coors = coors.int()
         input_sp_tensor = SparseConvTensor(voxel_features, coors, self.sparse_shape, batch_size)
 
@@ -561,8 +560,8 @@ class _GaussianSparseEncoder(nn.Module):
         x = self.conv1_2(x)
         x = self.down1(x)
 
-        if self.aggregator is not None and raw_points is not None:
-            delta = self.aggregator(raw_points, x.indices, x.features.dtype)
+        if aggregator is not None and raw_points is not None:
+            delta = aggregator(raw_points, x.indices, x.features.dtype)
             x = _replace_spconv_features(x, x.features + delta)
 
         x = self.conv2_1(x)
@@ -584,10 +583,9 @@ class _GaussianSparseEncoder(nn.Module):
 class _GaussianDenseEncoder(nn.Module):
     """Pure-PyTorch DenseEncoder matching _GaussianSparseEncoder's exact active-coordinate support."""
 
-    def __init__(self, sparse_shape, aggregator: PointToStride2Aggregator = None):
+    def __init__(self, sparse_shape):
         super().__init__()
         self.sparse_shape = list(sparse_shape)
-        self.aggregator = aggregator
 
         self.conv1_1 = ConvReluBN3d(3, 16)
         self.conv1_2 = ConvReluBN3d(16, 16)
@@ -623,18 +621,18 @@ class _GaussianDenseEncoder(nn.Module):
             occ[b, 0, z, y, x] = 1.0
         return dense, occ
 
-    def forward(self, voxel_features, coors, batch_size, raw_points=None):
+    def forward(self, voxel_features, coors, batch_size, raw_points=None, aggregator=None):
         dense_input, occ0 = self._scatter_to_dense(voxel_features, coors, batch_size)
         x = self.conv1_1(dense_input)
         x = self.conv1_2(x)
         x = self.down1(x)
 
-        if self.aggregator is not None and raw_points is not None:
+        if aggregator is not None and raw_points is not None:
             # Exact active coordinate set of SparseConv3d(kernel=3, stride=2, padding=1)
             occ1 = F.max_pool3d(occ0, kernel_size=3, stride=2, padding=1).squeeze(1) > 0.5
             act_bzyx = torch.nonzero(occ1, as_tuple=False)  # (M, 4) [b, z1, y1, x1]
             if act_bzyx.numel() > 0:
-                delta = self.aggregator(raw_points, act_bzyx, x.dtype)
+                delta = aggregator(raw_points, act_bzyx, x.dtype)
                 x = x.clone()
                 x[act_bzyx[:, 0], :, act_bzyx[:, 1], act_bzyx[:, 2], act_bzyx[:, 3]] += delta
 
@@ -720,7 +718,7 @@ class GaussianVoxelNet(nn.Module):
                 point_cloud_range=point_cloud_range,
                 voxel_size=voxel_size,
             )
-            self.encoder = _GaussianSparseEncoder(sparse_shape=grid_size, aggregator=aggregator)
+            self.encoder = _GaussianSparseEncoder(sparse_shape=grid_size)
         else:
             warnings.warn(
                 'spconv/mmdet3d/mmcv not available; using pure-PyTorch _GaussianDenseEncoder '
@@ -733,7 +731,7 @@ class GaussianVoxelNet(nn.Module):
                 voxel_size=voxel_size,
             )
             self.voxel_encoder = PureDynamicSimpleVFE()
-            self.encoder = _GaussianDenseEncoder(sparse_shape=grid_size, aggregator=aggregator)
+            self.encoder = _GaussianDenseEncoder(sparse_shape=grid_size)
 
     def get_diagnostics(self):
         if self.aggregator is None:
@@ -755,4 +753,4 @@ class GaussianVoxelNet(nn.Module):
         batch_size = len(x)
         feats, coords = self.voxelize(x)
         voxel_features, coords = self.voxel_encoder(feats, coords)
-        return self.encoder(voxel_features, coords, batch_size, raw_points=x)
+        return self.encoder(voxel_features, coords, batch_size, raw_points=x, aggregator=self.aggregator)

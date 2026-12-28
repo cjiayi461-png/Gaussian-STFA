@@ -12,7 +12,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-if 'mmengine' not in sys.modules:
+try:
+    import mmengine  # noqa: F401
+except ImportError:
     mmengine_mod = types.ModuleType('mmengine')
     reg_mod = types.ModuleType('mmengine.registry')
 
@@ -302,6 +304,64 @@ def test_exact_3d_iou_and_axis_decomposition_and_analysis():
         )
 
 
+def test_no_duplicate_param_groups_for_mmengine_optim():
+    """Verify aggregator is mounted once only & AdamW paramwise_cfg has zero duplicate parameters."""
+    pc_range = [-4.8, -4.8, -1.5, 4.8, 4.8, 1.5]
+    vs = [0.075, 0.075, 0.15]
+    gs = [21, 128, 128]
+
+    for mode in ('ctrl_a_geom', 'ctrl_b0_trilinear', 'method_b_3dgs'):
+        m = GaussianVoxelNet(pc_range, vs, gs, agg_mode=mode, use_dense_fallback=True)
+        assert not hasattr(m.encoder, 'aggregator'), f'encoder must not duplicate aggregator in {mode}'
+
+        # 1. Exact recursive named_children traversal check (catches duplicate submodules even without mmengine)
+        seen_ids = {}
+
+        def _walk(mod, prefix=''):
+            for pname, p in mod.named_parameters(recurse=False):
+                pid = id(p)
+                full = f'{prefix}{pname}'
+                assert pid not in seen_ids, f'Duplicate parameter in {mode}: {full} already visited as {seen_ids[pid]}'
+                seen_ids[pid] = full
+            for cname, child in mod.named_children():
+                _walk(child, f'{prefix}{cname}.')
+
+        _walk(m)
+
+        # 2. If real MMEngine is installed (e.g. Linux training env), build AdamW via DefaultOptimWrapperConstructor
+        try:
+            from mmengine.optim import DefaultOptimWrapperConstructor
+
+            constructor = DefaultOptimWrapperConstructor(
+                optim_wrapper_cfg=dict(
+                    type='OptimWrapper',
+                    optimizer=dict(type='AdamW', lr=1e-4, weight_decay=0.001),
+                ),
+                paramwise_cfg=dict(bias_decay_mult=0.0, norm_decay_mult=0.0),
+            )
+            optim_wrapper = constructor(m)
+            assert optim_wrapper is not None
+        except ImportError:
+            # Fallback pure-PyTorch param-group build mimicking bias_decay_mult=0, norm_decay_mult=0
+            groups = [{'params': [], 'weight_decay': 0.001}, {'params': [], 'weight_decay': 0.0}]
+
+            def _assign(mod):
+                is_norm = isinstance(mod, (torch.nn.BatchNorm1d, torch.nn.BatchNorm2d, torch.nn.BatchNorm3d, torch.nn.SyncBatchNorm, torch.nn.LayerNorm))
+                for pname, p in mod.named_parameters(recurse=False):
+                    if not p.requires_grad:
+                        continue
+                    if is_norm or pname == 'bias':
+                        groups[1]['params'].append(p)
+                    else:
+                        groups[0]['params'].append(p)
+                for _, child in mod.named_children():
+                    _assign(child)
+
+            _assign(m)
+            _ = torch.optim.AdamW(groups, lr=1e-4)
+    print('[PASS] No duplicate parameter groups across arm1/2/3 (DefaultOptimWrapperConstructor / AdamW safe)')
+
+
 def test_frontend_configs_syntax_and_no_test_leakage():
     cfg_dir = os.path.join(REPO_ROOT, 'configs', 'frontend_3dgs')
     files = sorted(f for f in os.listdir(cfg_dir) if f.endswith('.py'))
@@ -321,5 +381,6 @@ if __name__ == '__main__':
     test_moment_conservation_and_isotropic_single_point(dev)
     test_e2e_forward_backward_amp_and_probes(dev)
     test_exact_3d_iou_and_axis_decomposition_and_analysis()
+    test_no_duplicate_param_groups_for_mmengine_optim()
     test_frontend_configs_syntax_and_no_test_leakage()
     print('\nAll Front-End 3DGS 4-Arm unit tests passed!')
