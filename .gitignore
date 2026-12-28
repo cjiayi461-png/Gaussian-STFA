@@ -3,7 +3,15 @@ __pycache__/
 *$py.class
 work_dir/
 work_dirs/
+outputs/
 *.pth
+*.ckpt
+*.pt
 *.dat
 *.log
+*.pid
+*.tmp
+*.part
+*.tar.gz
+.ms_token
 .DS_Store

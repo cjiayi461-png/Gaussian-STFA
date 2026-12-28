@@ -60,23 +60,41 @@ class KittiDataset:
 
     def _load_data(self):
         print('preloading data into memory')
-        preload_data_path = os.path.join(self.KITTI_Folder,
-                                         f"preload_kitti_{self.category_name}_{self.split}_{self.preload_offset}.dat")
-        if os.path.isfile(preload_data_path):
-            print(f'loading from saved file {preload_data_path}.')
-            with open(preload_data_path, 'rb') as f:
-                training_samples = pickle.load(f)
-        else:
-            print('reading from annos')
-            training_samples = []
-            for i in range(len(self.tracklet_anno_list)):
-                frames = []
-                for anno in self.tracklet_anno_list[i]:
-                    frames.append(self._get_frame_from_anno(anno))
-                training_samples.append(frames)
-            with open(preload_data_path, 'wb') as f:
-                print(f'saving loaded data to {preload_data_path}')
+        fname = f"preload_kitti_{self.category_name}_{self.split}_{self.preload_offset}.dat"
+        preload_data_path = os.path.join(self.KITTI_Folder, fname)
+        cache_dir = os.environ.get('KITTI_CACHE_DIR', '')
+        alt_cache_path = os.path.join(cache_dir, fname) if cache_dir else ''
+
+        for cand in (preload_data_path, alt_cache_path):
+            if cand and os.path.isfile(cand):
+                print(f'loading from saved file {cand}.')
+                with open(cand, 'rb') as f:
+                    return pickle.load(f)
+
+        print('reading from annos')
+        training_samples = []
+        for i in range(len(self.tracklet_anno_list)):
+            frames = []
+            for anno in self.tracklet_anno_list[i]:
+                frames.append(self._get_frame_from_anno(anno))
+            training_samples.append(frames)
+
+        save_target = preload_data_path
+        if not os.access(self.KITTI_Folder, os.W_OK) and alt_cache_path:
+            os.makedirs(cache_dir, exist_ok=True)
+            save_target = alt_cache_path
+        try:
+            with open(save_target, 'wb') as f:
+                print(f'saving loaded data to {save_target}')
                 pickle.dump(training_samples, f)
+        except OSError as e:
+            if alt_cache_path and save_target != alt_cache_path:
+                os.makedirs(cache_dir, exist_ok=True)
+                with open(alt_cache_path, 'wb') as f:
+                    print(f'saving loaded data to fallback cache {alt_cache_path}')
+                    pickle.dump(training_samples, f)
+            else:
+                print(f'[WARN] Could not cache preloaded data ({e}); continuing in memory.')
         return training_samples
 
     def get_num_scenes(self):
