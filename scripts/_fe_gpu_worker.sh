@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Background single-GPU worker invoked via `setsid` from `r0.sh` (GPU 0) or `r1.sh` (GPU 1).
-# Runs the Front-End 3D Gaussian 4-Arm Ablation (Car 100ep -> Pedestrian 100ep) with atomic per-arm claiming.
+# Runs the Front-End 3D Gaussian 4-Arm Ablation across all 4 KITTI classes (Car, Pedestrian, Van, Cyclist)
+# with atomic per-arm claiming, 3-anchor validation recheck, and official 14,068-frame 4-category Mean summary.
 set -euo pipefail
 
 GPU_SLOT="${1:?Missing GPU slot}"
@@ -67,6 +68,14 @@ TASKS=(
   "ped:arm1_ctrl_a_geom:configs/frontend_3dgs/kitti_ped_arm1_ctrl_a_geom.py"
   "ped:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/kitti_ped_arm2_ctrl_b0_trilinear.py"
   "ped:arm3_method_b_3dgs:configs/frontend_3dgs/kitti_ped_arm3_method_b_3dgs.py"
+  "van:arm0_hard_mean:configs/frontend_3dgs/kitti_van_arm0_hard_mean.py"
+  "van:arm1_ctrl_a_geom:configs/frontend_3dgs/kitti_van_arm1_ctrl_a_geom.py"
+  "van:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/kitti_van_arm2_ctrl_b0_trilinear.py"
+  "van:arm3_method_b_3dgs:configs/frontend_3dgs/kitti_van_arm3_method_b_3dgs.py"
+  "cyc:arm0_hard_mean:configs/frontend_3dgs/kitti_cyc_arm0_hard_mean.py"
+  "cyc:arm1_ctrl_a_geom:configs/frontend_3dgs/kitti_cyc_arm1_ctrl_a_geom.py"
+  "cyc:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/kitti_cyc_arm2_ctrl_b0_trilinear.py"
+  "cyc:arm3_method_b_3dgs:configs/frontend_3dgs/kitti_cyc_arm3_method_b_3dgs.py"
 )
 
 claim_arm() {
@@ -101,6 +110,16 @@ resolve_work_root() {
   fi
 }
 
+update_4cat_summary() {
+  local WORK_BASE
+  WORK_BASE="$(dirname "$(resolve_work_root "car")")"
+  local SUM_LOCK="${WORK_BASE}/.sum4cat_lock"
+  if claim_arm "${SUM_LOCK}"; then
+    "${PYTHON_BIN}" -B scripts/summarize_4cat_mean.py --work-base "${WORK_BASE}" || true
+    rm -rf "${SUM_LOCK}" 2>/dev/null || true
+  fi
+}
+
 try_finalize_category() {
   local CAT="$1"
   local WORK_ROOT
@@ -128,6 +147,7 @@ try_finalize_category() {
     "${PYTHON_BIN}" -B scripts/analyze_frontend_3dgs.py --work-root "${WORK_ROOT}"
     echo "[FE-Worker] [${CAT}] Report ready: ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md"
   fi
+  update_4cat_summary
 }
 
 for item in "${TASKS[@]}"; do
@@ -137,6 +157,24 @@ for item in "${TASKS[@]}"; do
   mkdir -p "${ARM_DIR}" "${WORK_ROOT}/eval_json" "${WORK_ROOT}/per_frame" "${WORK_ROOT}/probes"
 
   if [[ -f "${ARM_DIR}/.eval_done" ]]; then
+    # Backfill read-only 3-anchor validation recheck on already-completed Car/Ped arms if missing
+    OUT_V3A="${WORK_ROOT}/probes/val_3anchor_selection_${ARM}.json"
+    if [[ ! -f "${OUT_V3A}" ]] && claim_arm "${ARM_DIR}/.v3a_lock"; then
+      echo "[FE-Worker] Backfilling 3-anchor val recheck for [${CAT}/${ARM}] on GPU ${GPU_SLOT}..."
+      "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py val-3anchor \
+        --config "${CFG}" --work-dir "${ARM_DIR}" --arm "${ARM}" --seed "${SEED}" --out "${OUT_V3A}"
+      rm -rf "${ARM_DIR}/.v3a_lock" 2>/dev/null || true
+      ALL_V3A=1
+      for A_CHK in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
+        [[ -f "${WORK_ROOT}/probes/val_3anchor_selection_${A_CHK}.json" ]] || ALL_V3A=0
+      done
+      if [[ "${ALL_V3A}" == "1" && ! -f "${WORK_ROOT}/.v3a_report_done" ]] && claim_arm "${WORK_ROOT}/.v3a_rep_lock"; then
+        "${PYTHON_BIN}" -B scripts/analyze_frontend_3dgs.py --work-root "${WORK_ROOT}"
+        date '+%F %T' > "${WORK_ROOT}/.v3a_report_done"
+        rm -rf "${WORK_ROOT}/.v3a_rep_lock" 2>/dev/null || true
+        update_4cat_summary
+      fi
+    fi
     continue
   fi
 
@@ -187,11 +225,19 @@ for item in "${TASKS[@]}"; do
     fi
   done < <("${PYTHON_BIN}" -B scripts/eval_3schemes_suite.py --mode resolve-ckpts --work-dir "${ARM_DIR}")
 
+  OUT_V3A="${WORK_ROOT}/probes/val_3anchor_selection_${ARM}.json"
+  if [[ ! -f "${OUT_V3A}" ]]; then
+    "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py val-3anchor \
+      --config "${CFG}" --work-dir "${ARM_DIR}" --arm "${ARM}" --seed "${SEED}" --out "${OUT_V3A}"
+  fi
+
   date '+%F %T' > "${ARM_DIR}/.eval_done"
   rm -rf "${ARM_DIR}/.claim_lock" 2>/dev/null || true
   try_finalize_category "${CAT}"
 done
 
-try_finalize_category "car"
-try_finalize_category "ped"
+for FINAL_CAT in car ped van cyc; do
+  try_finalize_category "${FINAL_CAT}"
+done
+update_4cat_summary
 echo "[FE-Worker] GPU ${GPU_SLOT} finished all available queue tasks at $(date '+%F %T')."

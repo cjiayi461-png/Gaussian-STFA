@@ -13,6 +13,11 @@ Implements all diagnostics required in `SiamMo点云前端高斯与3DGS补记.md
        identical reference box, measuring BEV feature cosine similarity and prediction jitter std (m).
      - Micro-shift sensitivity: shifts foreground points by +-5..20 cm along box width (lateral) & length,
        measuring predicted displacement slope (detecting over-smoothing blur kernels).
+  3. `val-3anchor`:
+     - Read-only validation checkpoint recheck across <=4 deduplicated late candidates ({ep60, ep80, ep100, best}).
+     - Initializes closed-loop tracking on `Valid` from 3 tracklet quantile anchors s in {0, floor((L-1)/4), floor((L-1)/2)},
+       scoring update frames (frame_id > s) only, and selects the candidate minimizing worst-anchor Success regret
+       (tie-break: anchor-0 Success, then fixed priority ep80 > ep100 > ep60 > best) with LOO tracklet stability diagnostics.
 """
 import argparse
 import csv
@@ -20,6 +25,7 @@ import json
 import math
 import os
 import os.path as osp
+import re
 import sys
 from pathlib import Path
 
@@ -390,6 +396,318 @@ def _run_checkpoint_synthetic_probe(config_path: str, ckpt_path: str, out_json: 
     print(f'Saved synthetic response probe report to {out_json}')
 
 
+ANCHOR_KEYS = ('a0', 'a25', 'a50')
+TAG_PRIORITY = {'ep80': 0, 'ep100': 1, 'ep60': 2, 'best': 3, 'ep40': 4}
+
+
+def _infer_ckpt_epoch(ckpt_path: str, tag: str = '') -> int:
+    m = re.search(r'epoch_(\d+)\.pth$', osp.basename(ckpt_path))
+    if m:
+        return int(m.group(1))
+    m_tag = re.match(r'^ep(\d+)$', tag)
+    if m_tag:
+        return int(m_tag.group(1))
+    try:
+        raw = torch.load(ckpt_path, map_location='cpu')
+        if isinstance(raw, dict) and isinstance(raw.get('meta'), dict) and 'epoch' in raw['meta']:
+            return int(raw['meta']['epoch'])
+    except Exception:
+        pass
+    return -1
+
+
+def resolve_dedup_late_candidates(work_dir: str, min_epoch: int = 50):
+    """Resolve <=4 late checkpoints from {ep60, ep80, ep100, best}, deduplicated by actual epoch."""
+    from scripts.eval_3schemes_suite import resolve_checkpoints
+
+    raw_cks = resolve_checkpoints(work_dir)
+    # Inspect fixed milestones first so duplicate `best` maps cleanly onto its milestone tag
+    ordered_tags = [t for t in ('ep60', 'ep80', 'ep100', 'best') if t in raw_cks]
+    entries = []
+    for t in ordered_tags:
+        p = raw_cks[t]
+        ep = _infer_ckpt_epoch(p, t)
+        entries.append({'tag': t, 'ckpt_path': p, 'epoch': ep})
+
+    late = [e for e in entries if e['epoch'] < 0 or e['epoch'] >= min_epoch]
+    if not late:
+        late = entries
+
+    by_epoch = {}
+    deduped = []
+    for e in late:
+        ep = e['epoch']
+        if ep > 0 and ep in by_epoch:
+            by_epoch[ep]['also_tags'].append(e['tag'])
+            continue
+        item = {
+            'tag': e['tag'],
+            'ckpt_path': e['ckpt_path'],
+            'epoch': ep,
+            'also_tags': [],
+        }
+        if ep > 0:
+            by_epoch[ep] = item
+        deduped.append(item)
+    return deduped[:4]
+
+
+def _pick_minimax_winner(candidates_scores):
+    """Core minimax-regret selector over a list of candidate dicts with `anchors[a]['success']`."""
+    active_anchors = [
+        a for a in ANCHOR_KEYS if any(c['anchors'].get(a, {}).get('count', 0) > 0 for c in candidates_scores)
+    ]
+    if not active_anchors:
+        active_anchors = ['a0']
+
+    best_by_anchor = {
+        a: max(float(c['anchors'][a]['success']) for c in candidates_scores)
+        for a in active_anchors
+    }
+
+    enriched = []
+    for c in candidates_scores:
+        regrets = {
+            a: float(best_by_anchor[a] - float(c['anchors'][a]['success']))
+            for a in active_anchors
+        }
+        worst_anchor = max(active_anchors, key=lambda a: regrets[a])
+        max_regret = regrets[worst_anchor]
+        item = dict(c)
+        item['regrets_s'] = {a: round(regrets[a], 4) for a in active_anchors}
+        item['max_regret_s'] = round(max_regret, 4)
+        item['worst_anchor'] = worst_anchor
+        item['_sort_key'] = (
+            round(max_regret, 6),
+            -round(float(c['anchors']['a0']['success']), 6),
+            TAG_PRIORITY.get(c['tag'], 99),
+            -int(c.get('epoch', -1)),
+        )
+        enriched.append(item)
+
+    winner = min(enriched, key=lambda x: x['_sort_key'])
+    for item in enriched:
+        item.pop('_sort_key', None)
+    return winner, enriched, best_by_anchor
+
+
+def compute_minimax_regret_selection(candidates_info):
+    """Compute 3-anchor minimax-regret winner and optional Leave-One-Tracklet-Out stability check.
+
+    Each element in `candidates_info` must contain:
+      - `tag`: str ('ep60', 'ep80', 'ep100', 'best')
+      - `epoch`: int
+      - `ckpt_path`: str
+      - either `anchors`: {a: {'success', 'precision', 'count'}}
+        or `tracklet_records`: {a: [(ious_list, dists_list), ...]} (from which both `anchors` and LOO are computed).
+    """
+    if not candidates_info:
+        raise ValueError('candidates_info must be non-empty')
+
+    prepared = []
+    has_tracklets = True
+    n_tracklets = None
+    for c in candidates_info:
+        item = {
+            'tag': c['tag'],
+            'epoch': int(c.get('epoch', -1)),
+            'ckpt_path': c.get('ckpt_path', ''),
+            'also_tags': list(c.get('also_tags', [])),
+        }
+        if 'tracklet_records' in c and c['tracklet_records'] is not None:
+            tr = c['tracklet_records']
+            n_t = len(tr['a0'])
+            n_tracklets = n_t if n_tracklets is None else min(n_tracklets, n_t)
+            anchors = {}
+            for a in ANCHOR_KEYS:
+                all_ious = [v for ious_t, _ in tr[a] for v in ious_t]
+                all_dists = [v for _, dists_t in tr[a] for v in dists_t]
+                sp = compute_sp_21(all_ious, all_dists)
+                anchors[a] = {
+                    'success': round(sp['success'], 4),
+                    'precision': round(sp['precision'], 4),
+                    'count': int(sp['count']),
+                }
+            item['anchors'] = anchors
+            item['_tr'] = tr
+        else:
+            has_tracklets = False
+            item['anchors'] = {
+                a: {
+                    'success': float(c['anchors'][a]['success']),
+                    'precision': float(c['anchors'][a].get('precision', 0.0)),
+                    'count': int(c['anchors'][a].get('count', 1)),
+                }
+                for a in ANCHOR_KEYS
+            }
+        prepared.append(item)
+
+    winner, enriched, best_by_anchor = _pick_minimax_winner(prepared)
+
+    loo_summary = {'num_tracklets': int(n_tracklets or 0), 'num_flips': 0, 'flip_tracklets': []}
+    if has_tracklets and n_tracklets is not None and n_tracklets >= 2 and len(prepared) >= 2:
+        flips = []
+        for drop_idx in range(n_tracklets):
+            loo_cands = []
+            for item in prepared:
+                tr = item['_tr']
+                anc_sub = {}
+                for a in ANCHOR_KEYS:
+                    ious_sub = [v for ti, (ious_t, _) in enumerate(tr[a]) if ti != drop_idx for v in ious_t]
+                    dists_sub = [v for ti, (_, dists_t) in enumerate(tr[a]) if ti != drop_idx for v in dists_t]
+                    anc_sub[a] = compute_sp_21(ious_sub, dists_sub)
+                loo_cands.append({
+                    'tag': item['tag'],
+                    'epoch': item['epoch'],
+                    'anchors': anc_sub,
+                })
+            loo_win, _, _ = _pick_minimax_winner(loo_cands)
+            if loo_win['tag'] != winner['tag']:
+                flips.append({'dropped_tracklet_idx': drop_idx, 'new_winner_tag': loo_win['tag']})
+        loo_summary = {
+            'num_tracklets': int(n_tracklets),
+            'num_flips': len(flips),
+            'flip_tracklets': flips,
+        }
+
+    for item in enriched:
+        item.pop('_tr', None)
+    winner_clean = dict(winner)
+    winner_clean.pop('_tr', None)
+
+    return {
+        'selected_tag': winner_clean['tag'],
+        'selected_epoch': winner_clean['epoch'],
+        'selected_ckpt_path': winner_clean['ckpt_path'],
+        'selected_max_regret_s': winner_clean['max_regret_s'],
+        'selected_a0_success': winner_clean['anchors']['a0']['success'],
+        'best_success_by_anchor': {a: round(v, 4) for a, v in best_by_anchor.items()},
+        'candidates': enriched,
+        'leave_one_tracklet_out': loo_summary,
+    }
+
+
+@torch.no_grad()
+def _eval_model_3anchors_on_sampler(model, val_sampler):
+    """Run closed-loop tracking from anchors {0, floor((L-1)/4), floor((L-1)/2)} on val_sampler (update frames only)."""
+    from datasets import points_utils
+    from datasets.metrics import estimateAccuracy, estimateOverlap
+
+    model.eval()
+    device = next(model.parameters()).device
+    tracklet_records = {a: [] for a in ANCHOR_KEYS}
+
+    for idx in range(len(val_sampler)):
+        sequence = val_sampler[idx]
+        L = len(sequence)
+        if L == 0:
+            for a in ANCHOR_KEYS:
+                tracklet_records[a].append(([], []))
+            continue
+
+        if model.config.box_aware:
+            wlh = model.wlh_mlp(
+                torch.as_tensor(sequence[0]['3d_bbox'].wlh, dtype=torch.float32, device=device).unsqueeze(0)
+            )
+        else:
+            wlh = None
+
+        starts = {
+            'a0': 0,
+            'a25': (L - 1) // 4,
+            'a50': (L - 1) // 2,
+        }
+        # Cache trajectory if two quantile anchors coincide on a very short tracklet (e.g. L <= 4)
+        cache_by_start = {}
+        for a in ANCHOR_KEYS:
+            s = starts[a]
+            if s >= L - 1:
+                tracklet_records[a].append(([], []))
+                continue
+            if s in cache_by_start:
+                ious_s, dists_s = cache_by_start[s]
+                tracklet_records[a].append((list(ious_s), list(dists_s)))
+                continue
+
+            results_bbs = [sequence[s]['3d_bbox']]
+            ious_s, dists_s = [], []
+            for frame_id in range(s + 1, L):
+                this_bb = sequence[frame_id]['3d_bbox']
+                data_dict, ref_bb = model.build_input_dict(sequence, frame_id, results_bbs)
+                coors = model.inference(data_dict, wlh)
+                pred_bb = points_utils.getOffsetBB(
+                    ref_bb,
+                    [float(coors[0]), float(coors[1]), float(coors[2]), float(coors[3])],
+                    degrees=True,
+                    use_z=True,
+                    limit_box=False,
+                )
+                results_bbs.append(pred_bb)
+                ious_s.append(float(estimateOverlap(this_bb, pred_bb, dim=3, up_axis=[0, 0, 1])))
+                dists_s.append(float(estimateAccuracy(this_bb, pred_bb, dim=3, up_axis=[0, 0, 1])))
+            cache_by_start[s] = (ious_s, dists_s)
+            tracklet_records[a].append((ious_s, dists_s))
+
+    return tracklet_records
+
+
+def _run_val_3anchor_selection(config_path: str, work_dir: str, out_json: str, arm: str = '', seed: int = 42):
+    from mmengine.config import Config
+    from mmengine.registry import DATASETS, MODELS
+    from mmengine.runner import load_checkpoint
+    import datasets  # noqa: F401
+    import models  # noqa: F401
+
+    cands = resolve_dedup_late_candidates(work_dir, min_epoch=50)
+    if not cands:
+        raise RuntimeError(f'No checkpoints found in {work_dir} for val-3anchor selection.')
+
+    cfg = Config.fromfile(config_path)
+    kitti_dir = os.environ.get('KITTI_DATA_DIR')
+    if kitti_dir and cfg.get('val_dataset') and 'dataset' in cfg.val_dataset:
+        cfg.val_dataset['dataset']['path'] = kitti_dir
+
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    val_sampler = DATASETS.build(cfg.val_dataset)
+    model = MODELS.build(cfg.model)
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    model = model.to(device).eval()
+
+    cand_inputs = []
+    for c in cands:
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+        load_checkpoint(model, c['ckpt_path'], map_location='cpu', strict=True)
+        model.eval()
+        tr = _eval_model_3anchors_on_sampler(model, val_sampler)
+        cand_inputs.append({
+            'tag': c['tag'],
+            'epoch': c['epoch'],
+            'ckpt_path': c['ckpt_path'],
+            'also_tags': c['also_tags'],
+            'tracklet_records': tr,
+        })
+
+    sel = compute_minimax_regret_selection(cand_inputs)
+    sel['arm'] = arm or osp.basename(osp.normpath(work_dir))
+    sel['category'] = cfg.get('category_name', '')
+    sel['config'] = config_path
+    sel['work_dir'] = work_dir
+    sel['seed'] = seed
+
+    os.makedirs(osp.dirname(osp.abspath(out_json)), exist_ok=True)
+    with open(out_json, 'w', encoding='utf-8') as f:
+        json.dump(sel, f, indent=2)
+    print(
+        f"[Val-3Anchor] [{sel['category']}/{sel['arm']}] selected={sel['selected_tag']} "
+        f"(ep={sel['selected_epoch']}, max_regret={sel['selected_max_regret_s']:.2f} pp, "
+        f"LOO_flips={sel['leave_one_tracklet_out']['num_flips']}/{sel['leave_one_tracklet_out']['num_tracklets']}) "
+        f"-> saved {out_json}"
+    )
+    return sel
+
+
 def main():
     ap = argparse.ArgumentParser(description='Front-End 3DGS Box Decomposition & Synthetic Response Probes')
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -405,6 +723,13 @@ def main():
     p_syn.add_argument('--out', required=True)
     p_syn.add_argument('--seed', type=int, default=42)
 
+    p_v3 = sub.add_parser('val-3anchor', help='Run 3-anchor minimax-regret validation selection over late checkpoints')
+    p_v3.add_argument('--config', required=True)
+    p_v3.add_argument('--work-dir', required=True)
+    p_v3.add_argument('--out', required=True)
+    p_v3.add_argument('--arm', default='')
+    p_v3.add_argument('--seed', type=int, default=42)
+
     args = ap.parse_args()
     if args.cmd == 'box-decompose':
         res = decompose_pair_csvs(args.base_csv, args.cand_csv, args.out)
@@ -414,6 +739,8 @@ def main():
             f"[BoxDecompose] orig Delta-S={orig['delta_success']:+.2f} pp | "
             f"after GT-lateral replacement Delta-S={lat['delta_success']:+.2f} pp -> saved {args.out}"
         )
+    elif args.cmd == 'val-3anchor':
+        _run_val_3anchor_selection(args.config, args.work_dir, args.out, arm=args.arm, seed=args.seed)
     else:
         _run_checkpoint_synthetic_probe(args.config, args.checkpoint, args.out, seed=args.seed)
 

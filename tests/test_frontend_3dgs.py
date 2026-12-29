@@ -51,6 +51,7 @@ _rle_mod = _load_mod('models.rle_loss', os.path.join('models', 'rle_loss.py'))
 _head_mod = _load_mod('models.simple_head', os.path.join('models', 'simple_head.py'))
 _probe_mod = _load_mod('probe_frontend_3dgs', os.path.join('scripts', 'probe_frontend_3dgs.py'))
 _ana_mod = _load_mod('analyze_frontend_3dgs', os.path.join('scripts', 'analyze_frontend_3dgs.py'))
+_sum4_mod = _load_mod('summarize_4cat_mean', os.path.join('scripts', 'summarize_4cat_mean.py'))
 
 VoxelNet = _vox_mod.VoxelNet
 GaussianVoxelNet = _gvox_mod.GaussianVoxelNet
@@ -418,16 +419,144 @@ def test_converged_best_hook_and_ep100_resolution():
     print('[PASS] ConvergedBestCheckpointHook (ep>=50, success) & ep100 checkpoint resolution verified')
 
 
+def test_val_3anchor_minimax_regret_and_4cat_mean():
+    """Verify late-ckpt dedup, 3-anchor minimax-regret + tie-breaks, and official 14,068-frame 4-Category Mean."""
+    with tempfile.TemporaryDirectory() as tmp:
+        # 1. Deduplication & filtering of <50 fluke best_precision_epoch_20.pth
+        arm_dir = os.path.join(tmp, 'car_arm3')
+        os.makedirs(arm_dir)
+        for fn in ('milestone_epoch_40.pth', 'milestone_epoch_60.pth', 'milestone_epoch_80.pth', 'epoch_100.pth', 'best_precision_epoch_20.pth'):
+            with open(os.path.join(arm_dir, fn), 'wb') as f:
+                f.write(b'ck')
+        dedup_old = _probe_mod.resolve_dedup_late_candidates(arm_dir, min_epoch=50)
+        assert [c['tag'] for c in dedup_old] == ['ep60', 'ep80', 'ep100'], f'Failed to filter ep20 fluke: {dedup_old}'
+
+        # When best_converged_success_epoch_60.pth coincides with milestone_epoch_60.pth -> deduplicated into ep60!
+        os.remove(os.path.join(arm_dir, 'best_precision_epoch_20.pth'))
+        with open(os.path.join(arm_dir, 'best_converged_success_epoch_60.pth'), 'wb') as f:
+            f.write(b'ck')
+        dedup_60 = _probe_mod.resolve_dedup_late_candidates(arm_dir, min_epoch=50)
+        assert [c['tag'] for c in dedup_60] == ['ep60', 'ep80', 'ep100'], f'Duplicate ep60 not merged: {dedup_60}'
+        assert dedup_60[0]['also_tags'] == ['best']
+
+        # When best_converged_success_epoch_75.pth is distinct -> all 4 late candidates retained!
+        os.remove(os.path.join(arm_dir, 'best_converged_success_epoch_60.pth'))
+        with open(os.path.join(arm_dir, 'best_converged_success_epoch_75.pth'), 'wb') as f:
+            f.write(b'ck')
+        dedup_75 = _probe_mod.resolve_dedup_late_candidates(arm_dir, min_epoch=50)
+        assert [c['tag'] for c in dedup_75] == ['ep60', 'ep80', 'ep100', 'best']
+
+        # 2. Minimax-regret selection:
+        # best hits 78.0 on a0, but collapses to 68.0 on a25 & 69.0 on a50 (max regret = 6.0)
+        # ep80 gets 76.5 on a0 (regret 1.5), 74.0 on a25 (regret 0.0), 73.5 on a50 (regret 0.5) -> max regret = 1.5 -> WINNER!
+        sel = _probe_mod.compute_minimax_regret_selection([
+            {
+                'tag': 'best',
+                'epoch': 75,
+                'ckpt_path': 'best_75.pth',
+                'anchors': {
+                    'a0': {'success': 78.0, 'precision': 88.0, 'count': 100},
+                    'a25': {'success': 68.0, 'precision': 80.0, 'count': 75},
+                    'a50': {'success': 69.0, 'precision': 81.0, 'count': 50},
+                },
+            },
+            {
+                'tag': 'ep80',
+                'epoch': 80,
+                'ckpt_path': 'ep80.pth',
+                'anchors': {
+                    'a0': {'success': 76.5, 'precision': 87.5, 'count': 100},
+                    'a25': {'success': 74.0, 'precision': 86.0, 'count': 75},
+                    'a50': {'success': 73.5, 'precision': 85.5, 'count': 50},
+                },
+            },
+            {
+                'tag': 'ep100',
+                'epoch': 100,
+                'ckpt_path': 'ep100.pth',
+                'anchors': {
+                    'a0': {'success': 75.0, 'precision': 86.0, 'count': 100},
+                    'a25': {'success': 72.5, 'precision': 84.5, 'count': 75},
+                    'a50': {'success': 74.0, 'precision': 86.0, 'count': 50},
+                },
+            },
+        ])
+        assert sel['selected_tag'] == 'ep80' and abs(sel['selected_max_regret_s'] - 1.5) < 1e-6
+
+        # Tie-break test: identical max regret (0.0) & identical a0 -> ep80 beats ep60 by fixed priority
+        tie = _probe_mod.compute_minimax_regret_selection([
+            {'tag': 'ep60', 'epoch': 60, 'ckpt_path': '60.pth', 'anchors': {k: {'success': 70.0, 'precision': 80.0, 'count': 10} for k in ('a0', 'a25', 'a50')}},
+            {'tag': 'ep80', 'epoch': 80, 'ckpt_path': '80.pth', 'anchors': {k: {'success': 70.0, 'precision': 80.0, 'count': 10} for k in ('a0', 'a25', 'a50')}},
+        ])
+        assert tie['selected_tag'] == 'ep80'
+
+        # 3. Official 14,068-frame 4-category Mean formula verification
+        wb = os.path.join(tmp, 'work_dirs')
+        sample_scores = {
+            'car': (75.81, 87.28),
+            'ped': (57.68, 86.84),
+            'van': (64.20, 76.50),
+            'cyc': (77.10, 91.40),
+        }
+        expected_w_s = (6424 * 75.81 + 6088 * 57.68 + 1248 * 64.20 + 308 * 77.10) / 14068.0
+        expected_w_p = (6424 * 87.28 + 6088 * 86.84 + 1248 * 76.50 + 308 * 91.40) / 14068.0
+
+        for cat, (sc, pr) in sample_scores.items():
+            cr = os.path.join(wb, f'frontend_3dgs_{cat}_100ep')
+            os.makedirs(os.path.join(cr, 'eval_json'), exist_ok=True)
+            os.makedirs(os.path.join(cr, 'probes'), exist_ok=True)
+            for arm_idx, arm in enumerate(_sum4_mod.ARMS):
+                ad = os.path.join(cr, arm)
+                os.makedirs(ad, exist_ok=True)
+                with open(os.path.join(ad, 'best_converged_success_epoch_80.pth'), 'wb') as f:
+                    f.write(b'ck')
+                for tag in ('ep60', 'ep80', 'ep100', 'best'):
+                    with open(os.path.join(cr, 'eval_json', f'{arm}_{tag}_test.json'), 'w', encoding='utf-8') as f:
+                        json.dump({
+                            'runs': {
+                                'none': {
+                                    'closed_loop_all': {
+                                        'success': sc - (3 - arm_idx),
+                                        'precision': pr - (3 - arm_idx),
+                                        'p95_err': 0.85,
+                                        'lost_gt2m_frames': 42,
+                                    }
+                                }
+                            }
+                        }, f)
+                with open(os.path.join(cr, 'probes', f'val_3anchor_selection_{arm}.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'selected_tag': 'ep80', 'selected_epoch': 80}, f)
+
+        sum_out = _sum4_mod.summarize_work_base(wb)
+        assert os.path.exists(sum_out['summary_md']) and os.path.exists(sum_out['summary_csv'])
+        hit = next(r for r in sum_out['rows'] if r['protocol'] == 'window_val_s_50_100' and r['arm'] == 'arm3_method_b_3dgs')
+        assert hit['is_complete_4cat'] is True and hit['covered_frames'] == 14068
+        assert abs(hit['mean_weighted_s'] - round(expected_w_s, 4)) < 1e-6
+        assert abs(hit['mean_weighted_p'] - round(expected_w_p, 4)) < 1e-6
+    print(f'[PASS] 3-anchor minimax-regret selector & 14,068-frame 4-category Mean ({expected_w_s:.2f}/{expected_w_p:.2f}) verified')
+
+
 def test_frontend_configs_syntax_and_no_test_leakage():
     cfg_dir = os.path.join(REPO_ROOT, 'configs', 'frontend_3dgs')
     files = sorted(f for f in os.listdir(cfg_dir) if f.endswith('.py'))
-    assert len(files) == 10, f'Expected 10 frontend_3dgs configs, got {files}'
+    assert len(files) == 20, f'Expected 20 frontend_3dgs configs (Car/Ped/Van/Cyc x 5), got {len(files)}: {files}'
     for fn in files:
         src = open(os.path.join(cfg_dir, fn), 'r', encoding='utf-8').read()
         ast.parse(src, filename=fn)
-    ped_base = open(os.path.join(cfg_dir, '_base_kitti_ped_fe100ep.py'), 'r', encoding='utf-8').read()
-    assert "split='Valid'" in ped_base and 'dataset=val_dataset' in ped_base, 'Pedestrian val_dataloader must use Valid split!'
-    print('[PASS] All 10 Car & Pedestrian front-end 100ep configs parsed (zero Test-split val leakage)')
+    for cat, exp_cat_name, exp_vs, exp_ba in (
+        ('car', 'Car', '[0.075, 0.075, 0.15]', 'box_aware = True'),
+        ('ped', 'Pedestrian', '[0.03, 0.03, 0.15]', 'box_aware = False'),
+        ('van', 'Van', '[0.075, 0.075, 0.15]', 'box_aware = True'),
+        ('cyc', 'Cyclist', '[0.03, 0.03, 0.15]', 'box_aware = False'),
+    ):
+        base_fn = f'_base_kitti_{cat}_fe100ep.py'
+        base_src = open(os.path.join(cfg_dir, base_fn), 'r', encoding='utf-8').read()
+        assert f"category_name = '{exp_cat_name}'" in base_src, f'Wrong category_name in {base_fn}'
+        assert exp_vs in base_src, f'Wrong voxel_size in {base_fn}'
+        assert exp_ba in base_src, f'Wrong box_aware in {base_fn}'
+        assert "split='Valid'" in base_src and 'dataset=val_dataset' in base_src, f'{base_fn} must validate on Valid split!'
+        assert 'save_best=None' in base_src and 'converged_best' in base_src, f'{base_fn} must save single converged best ckpt!'
+    print('[PASS] All 20 Car/Ped/Van/Cyclist front-end 100ep configs parsed (zero Test leakage, single converged best ckpt)')
 
 
 if __name__ == '__main__':
@@ -439,5 +568,6 @@ if __name__ == '__main__':
     test_exact_3d_iou_and_axis_decomposition_and_analysis()
     test_no_duplicate_param_groups_for_mmengine_optim()
     test_converged_best_hook_and_ep100_resolution()
+    test_val_3anchor_minimax_regret_and_4cat_mean()
     test_frontend_configs_syntax_and_no_test_leakage()
     print('\nAll Front-End 3DGS 4-Arm unit tests passed!')

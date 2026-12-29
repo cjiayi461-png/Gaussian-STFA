@@ -20,12 +20,18 @@ mount | grep ' on / ' 2>/dev/null || true
 echo ""
 echo "================ 3. Arm Queue Progress ==========="
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for CAT in car ped; do
+for CAT in car ped van cyc; do
+  FOUND_WR=""
   for WR in "${REPO_ROOT}/work_dirs/frontend_3dgs_${CAT}_100ep" "/2TB/cjy/work_dirs/Gaussian-STFA-FE/frontend_3dgs_${CAT}_100ep" "/2TB/cjy/work_dirs/Gaussian-STFA/fe3dgs_${CAT}_100ep"; do
-    [[ -d "${WR}" ]] || continue
-    for ARM in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
-      AD="${WR}/${ARM}"
-      STATUS="pending"
+    if [[ -d "${WR}" ]]; then
+      FOUND_WR="${WR}"
+      break
+    fi
+  done
+  for ARM in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
+    STATUS="pending"
+    if [[ -n "${FOUND_WR}" ]]; then
+      AD="${FOUND_WR}/${ARM}"
       if [[ -f "${AD}/.eval_done" ]]; then
         STATUS="DONE ($(cat "${AD}/.eval_done"))"
       elif [[ -d "${AD}/.claim_lock" ]]; then
@@ -35,9 +41,8 @@ for CAT in car ped; do
       elif [[ -f "${AD}/last_checkpoint" ]]; then
         STATUS="PARTIAL ($(basename "$(cat "${AD}/last_checkpoint")"))"
       fi
-      printf "  [%-3s] %-24s : %s\n" "${CAT}" "${ARM}" "${STATUS}"
-    done
-    break
+    fi
+    printf "  [%-3s] %-24s : %s\n" "${CAT}" "${ARM}" "${STATUS}"
   done
 done
 

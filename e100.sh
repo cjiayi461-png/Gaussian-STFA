@@ -48,11 +48,11 @@ setsid bash -euo pipefail -c '
   REPO_ROOT="$1"; PYTHON_BIN="$2"; SEED=42
   cd "${REPO_ROOT}"
   export PYTHONPATH="$(pwd):${PYTHONPATH:-}"
-  for CAT in car ped; do
+  for CAT in car ped van cyc; do
     WORK_ROOT="${REPO_ROOT}/work_dirs/frontend_3dgs_${CAT}_100ep"
     [[ -d "${WORK_ROOT}" ]] || continue
     mkdir -p "${WORK_ROOT}/eval_json" "${WORK_ROOT}/per_frame" "${WORK_ROOT}/probes"
-    echo "=== [e100.sh] Backfilling ep100 for [${CAT}] ==="
+    echo "=== [e100.sh] Backfilling ep100 & val-3anchor for [${CAT}] ==="
     for ARM in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
       CK_PATH="${WORK_ROOT}/${ARM}/epoch_100.pth"
       CFG="configs/frontend_3dgs/kitti_${CAT}_${ARM}.py"
@@ -70,6 +70,12 @@ setsid bash -euo pipefail -c '
       if [[ ! -f "${OUT_TEST}" ]]; then
         "${PYTHON_BIN}" -B -u eval_ablation.py "${CFG}" "${CK_PATH}" \
           --split test --seed "${SEED}" --out "${OUT_TEST}" --save-per-frame "${PF_TEST}"
+      fi
+
+      OUT_V3A="${WORK_ROOT}/probes/val_3anchor_selection_${ARM}.json"
+      if [[ ! -f "${OUT_V3A}" ]]; then
+        "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py val-3anchor \
+          --config "${CFG}" --work-dir "${WORK_ROOT}/${ARM}" --arm "${ARM}" --seed "${SEED}" --out "${OUT_V3A}"
       fi
     done
 
@@ -91,6 +97,7 @@ setsid bash -euo pipefail -c '
     "${PYTHON_BIN}" -B scripts/analyze_frontend_3dgs.py --work-root "${WORK_ROOT}"
     echo "=== [e100.sh] [${CAT}] Updated report: ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md ==="
   done
+  "${PYTHON_BIN}" -B scripts/summarize_4cat_mean.py --work-base "${REPO_ROOT}/work_dirs" || true
   echo "[e100.sh] ALL DONE at $(date "+%F %T")"
 ' _ "${REPO_ROOT}" "${PYTHON_BIN}" > "${LOG_FILE}" 2>&1 < /dev/null &
 

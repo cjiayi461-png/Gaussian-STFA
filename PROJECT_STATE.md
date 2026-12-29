@@ -1,16 +1,16 @@
 # Gaussian-STFA Project State
 
-- **Updated**: 2026-12-29 13:58 (UTC+8)
+- **Updated**: 2026-12-29 19:26 (UTC+8)
 - **Repo**: `https://github.com/cjiayi461-png/Gaussian-STFA` (`main`, SSH `git@github.com:cjiayi461-png/Gaussian-STFA.git`)
-- **Current Strategic Focus**: **Front-End `GaussianVoxelNet` 3D Gaussian Feature Aggregation** (retaining original `STFA` + `SimpleHead`; `+2,832` params) across KITTI 4 categories (`Car`, `Pedestrian`, `Cyclist`, `Van`).
+- **Current Strategic Focus**: **Front-End `GaussianVoxelNet` 3D Gaussian Feature Aggregation** (retaining original `STFA` + `SimpleHead`; `+2,832` params) across all 4 KITTI categories (`Car`, `Pedestrian`, `Van`, `Cyclist`) + official 14,068-frame weighted `Mean`.
 
 ## 1. Environments & Active Tasks
-- `[Windows]` Local workspace: `D:\code\Gaussian-STFA` (code, unit tests, analysis; Drive sync at `E:\我的云端硬盘\Gaussian-STFA-Weights\`).
+- `[Windows]` Local workspace: `D:\code\Gaussian-STFA` (code, unit tests, analysis; Drive sync at `E:\我的云端硬盘\Gaussian-STFA\frontend_3dgs_20261228\` & `E:\我的云端硬盘\Gaussian-STFA-Weights\`).
 - `[GCP]` All VMs (`gaussian-stfa-l4`, `gaussian-stfa-l4-s2`, `siammo-h2-40-1223`) **`TERMINATED`** (`0/1` GPU).
 - `[Lab Server: ubuntu-C246-WU4]` `2 × RTX 2080 Ti`, isolated under `/2TB/cjy/`:
   - Env: `/2TB/cjy/envs/stfa_cjy` (`LD_LIBRARY_PATH` must be empty), Dataset: `/2TB/cjy/kitti_link`.
-  - Launchers: `r0.sh` (GPU 0), `r1.sh` (GPU 1), `w.sh` (`watch_up.py` -> ModelScope -> GitHub Actions -> Drive), `s.sh` (status).
-  - **Running Now**: `/2TB/cjy/Gaussian-STFA-FE` running `frontend_3dgs_ped_100ep` (`arm0` DONE; `arm1/arm2/arm3` in progress across dual GPUs).
+  - Launchers: `r0.sh` (GPU 0), `r1.sh` (GPU 1), `w.sh` (`watch_up.py` -> ModelScope -> GitHub Actions -> Drive), `s.sh` (4-category status), `e100.sh` (`ep100` + `val-3anchor` backfill).
+  - **Next Queue (`r0.sh` + `r1.sh`)**: Backfills read-only `val-3anchor` on completed `Car` & `Pedestrian`, trains & evaluates `Van` (4 arms, 100ep) and `Cyclist` (4 arms, 100ep), and writes `work_dirs/Frontend_3DGS_4Category_Summary.{md,csv}`.
 
 ## 2. Completed Experimental Milestones & Verdicts
 1. **Stage 1 (40ep) & Ep125 Continuation (`reports/Gaussian_STFA_Ep125_Report.md`)**:
@@ -24,15 +24,20 @@
      - `Arm 0 (Orig Hard-Mean)`: Ep40 `70.15/81.41` | Ep60 `70.30/81.00 (P95 8.78m)` | Ep80 `73.26/84.68 (P95 3.14m)`
      - `Arm 1 (Ctrl-A 3D Geom Hard)`: Ep40 `69.82/81.05` | Ep60 `71.33/82.28` | **Ep80 `74.35/86.22 (P95 0.98m, Lost 255)`**
      - `Arm 2 (Ctrl-B0 Trilinear Splat)`: Ep40 `73.26/84.25` | Ep60 `75.65/87.08 (P95 0.86m)` | Ep80 `72.18/83.07` (late longitudinal over-smoothing, `lon_gain=0.878`)
-     - **`Arm 3 (Method-B Aniso 3DGS Splat)`**: Ep40 `72.96/84.23` | **Ep60 `75.81/87.28 (P95 0.70m, Lost 230)`** | **Ep80 `74.01/85.28`** | Valid-best **`71.75/82.97`** (#1 overall; 7-DoF axis replacement confirms lateral width & longitudinal boundary preservation over Trilinear).
+     - **`Arm 3 (Method-B Aniso 3DGS Splat)`**: Ep40 `72.96/84.23` | **Ep60 `75.81/87.28 (P95 0.70m, Lost 230)`** | **Ep80 `74.01/85.28`** (`Ep50–100 Val-S` picks Ep60 `75.81/87.28`; 7-DoF axis replacement confirms lateral width & longitudinal boundary preservation over Trilinear).
+4. **Front-End 3DGS Pedestrian 4-Arm 100ep Cosine Ablation (`Frontend_3DGS_4Arm_Report.md`, ALL 4 ARMS DONE)**:
+   - Narrow short-axis (`0.6 m`, `3.0 cm` voxel, `6,088` test frames):
+     - `Arm 0 (Orig Hard-Mean)`: Ep40 `54.73/81.85` | Ep60 `54.03/82.63` | Ep80 `52.48/81.18 (P95 2.11m, Lost 328)`
+     - `Arm 1 (Ctrl-A 3D Geom Hard)`: Ep40 `51.19/79.05` | Ep60 `57.51/85.09` | Ep80 `55.14/82.35 (P95 4.48m, Lost 437)`
+     - `Arm 2 (Ctrl-B0 Trilinear Splat)`: Ep40 `52.04/78.82` | Ep60 `48.95/78.94` | Ep80 `53.98/81.66 (P95 4.53m, Lost 428)`
+     - **`Arm 3 (Method-B Aniso 3DGS Splat)`**: Ep40 `52.42/81.11` | **Ep60 `57.11/86.20 (P95 1.25m, Lost 210)`** | **Ep80 `57.68/86.84 (P95 1.09m, Lost 199)`** | `Ep50–100 Val-S` (Ep75) `54.29/83.45 (P95 1.76m, Lost 274)`. Fewest `>2m` lost frames across all milestones; cuts post-close-encounter (`<1.5m`) pedestrian identity-hijack lost frames from `297` (Trilinear) to `79` (`+9.57 pp` ΔS).
 
 ## 3. Mandatory Protocol for All Subsequent Experiments (2026-12-29 Rule)
-- **Root Cause Identified**: KITTI Car `Valid (0017–0018)` only contains scene `0018` (18 slow dense platoon tracklets, only 1 zero-echo frame), causing unconverged high-LR `Ep10–20` models to trigger `+0.16~0.22` Val-Precision flukes.
-- **Enforced Selection & Evaluation Standard**:
-  1. Always evaluate fixed converged milestones **`Ep40 / Ep60 / Ep80 / Ep100`** (`epoch_100.pth` included in `eval_3schemes_suite.py` + 7-DoF per-frame export).
-  2. Automatic model selection uses **`ConvergedBestCheckpointHook(min_epoch=50, metric='success', rule='greater')`** (`best_converged_success_epoch_*.pth`), blocking `Ep < 50` high-LR flukes and selecting by 3D IoU `success`.
-  3. `watch_up.py` defers `best_*.pth` uploads until `epoch_100.pth` or `.eval_done` exists.
+- **Enforced Checkpoint Saving & Selection Standard**:
+  1. Strictly **5 `.pth` files per arm** (no intermediate `ep50..95` bloat, no duplicate `best_*.pth`): `milestone_epoch_{40,60,80}.pth`, `epoch_100.pth`, and a single **`best_converged_success_epoch_<N>.pth`** (`CheckpointHook(save_best=None)` + `ConvergedBestCheckpointHook(min_epoch=50, metric='success', rule='greater')`).
+  2. Read-only **3-Anchor Validation Minimax-Regret Recheck** (`probe_frontend_3dgs.py val-3anchor`) runs on `Valid (0017–0018)` from quantile starts `{0, floor((L-1)/4), floor((L-1)/2)}` across `<=4` deduplicated late candidates `{ep60, ep80, ep100, best}` -> `probes/val_3anchor_selection_<arm>.json`.
+  3. Official 4-Category KITTI `Mean = (6424*Car + 6088*Ped + 1248*Van + 308*Cyclist) / 14068` aggregated automatically by `scripts/summarize_4cat_mean.py`.
+  4. `watch_up.py` defers `best_*.pth` uploads until `epoch_100.pth` or `.eval_done` exists.
 
 ## 4. Next Immediate Actions
-1. Wait for `frontend_3dgs_ped_100ep` (`arm1, arm2, arm3`) on `ubuntu-C246-WU4` to finish & auto-sync to Drive; review Pedestrian narrow-width (`0.6 m`, `3 cm` voxel) 4-arm comparison & axis decomposition.
-2. Backfill `ep100` + `Converged-Best (Ep>=50)` evaluation on completed Car arms, then extend winning Front-End configuration to `Cyclist` & `Van` (4-category mean + 3-seed verification).
+1. Run `git -c http.version=HTTP/1.1 pull && bash r0.sh && bash r1.sh` on `ubuntu-C246-WU4` (`/2TB/cjy/Gaussian-STFA-FE`) to complete `Van` + `Cyclist` 4-arm 100ep runs, `val-3anchor` rechecks, and `Frontend_3DGS_4Category_Summary.{md,csv}`.

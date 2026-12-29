@@ -7,7 +7,7 @@
 # Usage (inside tmux on an idle GPU):
 #   GPU_ID=1 CATEGORY=car KITTI_DATA_DIR=/path/to/kitti/training PYTHON_BIN=/path/to/siammo/bin/python \
 #     bash scripts/run_lab_frontend_3dgs.sh
-#   (Set CATEGORY=ped for Pedestrian 3cm-voxel short-axis test, or CATEGORY=both to run Car then Pedestrian.)
+#   (Set CATEGORY=ped / van / cyc, CATEGORY=both for car+ped, or CATEGORY=all for all 4 KITTI classes.)
 
 set -euo pipefail
 
@@ -116,6 +116,12 @@ run_category() {
         fi
       fi
     done < <("${PYTHON_BIN}" scripts/eval_3schemes_suite.py --mode resolve-ckpts --work-dir "${ARM_DIR}")
+
+    local OUT_V3A="${WORK_ROOT}/probes/val_3anchor_selection_${ARM}.json"
+    if [[ ! -f "${OUT_V3A}" ]]; then
+      "${PYTHON_BIN}" scripts/probe_frontend_3dgs.py val-3anchor \
+        --config "${CFG}" --work-dir "${ARM_DIR}" --arm "${ARM}" --seed "${SEED}" --out "${OUT_V3A}"
+    fi
   done
 
   # Counterfactual 7-DoF box axis-replacement attribution: Method-B vs Orig & Method-B vs Trilinear
@@ -134,12 +140,20 @@ run_category() {
   fi
 
   "${PYTHON_BIN}" scripts/analyze_frontend_3dgs.py --work-root "${WORK_ROOT}"
+  "${PYTHON_BIN}" scripts/summarize_4cat_mean.py --work-base "$(dirname "${WORK_ROOT}")"
   echo "[FE-Runner] [${CAT}] Done -> ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md"
 }
 
-if [[ "${CATEGORY}" == "both" ]]; then
+if [[ "${CATEGORY}" == "all" ]]; then
+  for C in car ped van cyc; do
+    run_category "${C}"
+  done
+elif [[ "${CATEGORY}" == "both" ]]; then
   run_category "car"
   run_category "ped"
+elif [[ "${CATEGORY}" == "van_cyc" ]]; then
+  run_category "van"
+  run_category "cyc"
 else
   run_category "${CATEGORY}"
 fi

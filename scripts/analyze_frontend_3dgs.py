@@ -361,7 +361,7 @@ def run_analysis(work_root: str):
     lines = [
         '# Front-End 3D Gaussian Feature Aggregation 4-Arm Ablation Report',
         '',
-        '## 1. Main Milestone Comparison (Ep40 / Ep60 / Ep80 / Best)',
+        '## 1. Main Milestone Comparison (Ep40 / Ep60 / Ep80 / Ep100 / Best)',
         '',
         '| Arm | Ckpt | Split | CL S | CL P | Med (m) | P95 (m) | >2m Lost | Zero-Echo S | Single-Step S/P | FPS | Multi-Recv | Multi-Contrib | Aniso | sig_xy (m) |',
         '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
@@ -373,6 +373,31 @@ def run_analysis(work_root: str):
             f"{r['ss_success']:.2f}/{r['ss_precision']:.2f} | {r['fps']:.1f} | "
             f"{r['multi_recv_frac']:.2f} | {r['multi_contrib_frac']:.2f} | {r['mean_aniso_ratio']:.2f} | {r['sigma_xy_m']:.3f} |"
         )
+
+    v3_files = sorted(glob.glob(osp.join(work_root, 'probes', 'val_3anchor_selection_*.json')))
+    if v3_files:
+        lines += [
+            '',
+            '## 1b. Validation 3-Anchor Minimax-Regret Recheck (`{0, 1/4, 1/2}` Starts)',
+            '',
+            '| Arm | Selected Tag | Epoch | Max Regret S (pp) | Val Anchor-0 S | Val Anchor-1/4 S | Val Anchor-1/2 S | LOO Tracklet Flips |',
+            '|---|---|---:|---:|---:|---:|---:|---:|',
+        ]
+        for vf in v3_files:
+            with open(vf, 'r', encoding='utf-8') as f:
+                sel = json.load(f)
+            stag = sel.get('selected_tag', '')
+            cand_hit = next((c for c in sel.get('candidates', []) if c.get('tag') == stag), None)
+            anc = cand_hit.get('anchors', {}) if cand_hit else {}
+            loo = sel.get('leave_one_tracklet_out', {})
+            lines.append(
+                f"| `{sel.get('arm', '')}` | `{stag}` | {sel.get('selected_epoch', -1)} | "
+                f"{sel.get('selected_max_regret_s', 0.0):.2f} | "
+                f"{anc.get('a0', {}).get('success', 0.0):.2f} | "
+                f"{anc.get('a25', {}).get('success', 0.0):.2f} | "
+                f"{anc.get('a50', {}).get('success', 0.0):.2f} | "
+                f"{loo.get('num_flips', 0)}/{loo.get('num_tracklets', 0)} |"
+            )
 
     if axis_rows:
         lines += [

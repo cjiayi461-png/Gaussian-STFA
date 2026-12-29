@@ -33,8 +33,7 @@ default_hooks = dict(
         interval=100,
         max_keep_ckpts=1,
         save_last=True,
-        save_best='success',
-        rule='greater',
+        save_best=None,
     )
 )
 

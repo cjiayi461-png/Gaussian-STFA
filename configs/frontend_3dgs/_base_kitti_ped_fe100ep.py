@@ -27,15 +27,14 @@ param_scheduler = [
 milestone_epochs = (40, 60, 80)
 converged_best = dict(min_epoch=50, metric='success', rule='greater')
 
-# Strictly select best checkpoint on Valid (0017-0018) by 3D IoU `success` in converged window (ep>=50)!
+# Disable CheckpointHook's own save_best so ONLY ONE best file (best_converged_success_*) is saved
 default_hooks = dict(
     checkpoint=dict(
         type='CheckpointHook',
         interval=100,
         max_keep_ckpts=1,
         save_last=True,
-        save_best='success',
-        rule='greater',
+        save_best=None,
     )
 )
 
