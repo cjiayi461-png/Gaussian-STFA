@@ -161,7 +161,7 @@ for item in "${TASKS[@]}"; do
     [[ -z "${CK_TAG}" || -z "${CK_PATH}" ]] && continue
     PF_VAL=()
     PF_TEST=()
-    if [[ "${CK_TAG}" == "ep80" || "${CK_TAG}" == "best" ]]; then
+    if [[ "${CK_TAG}" == "ep80" || "${CK_TAG}" == "ep100" || "${CK_TAG}" == "best" ]]; then
       PF_VAL=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_val_per_frame.csv")
       PF_TEST=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_test_per_frame.csv")
     fi

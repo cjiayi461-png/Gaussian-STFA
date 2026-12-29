@@ -25,6 +25,7 @@ param_scheduler = [
 ]
 
 milestone_epochs = (40, 60, 80)
+converged_best = dict(min_epoch=50, metric='success', rule='greater')
 
 default_hooks = dict(
     checkpoint=dict(
@@ -32,7 +33,7 @@ default_hooks = dict(
         interval=100,
         max_keep_ckpts=1,
         save_last=True,
-        save_best='precision',
+        save_best='success',
         rule='greater',
     )
 )

@@ -40,7 +40,7 @@ ARM_COLORS = {
     'scheme2_s0_cosine': '#ff7f0e',
     'scheme3_sparse_gmm': '#2ca02c',
 }
-CKPT_ORDER = ('ep40', 'ep60', 'ep80', 'best')
+CKPT_ORDER = ('ep40', 'ep60', 'ep80', 'ep100', 'best')
 
 # Historical Ep125 / Ep80 reference anchors on KITTI Car Test 19-20
 REF_BASELINE_EP80_S = 74.71

@@ -1,4 +1,5 @@
 import argparse
+import glob
 import os
 import os.path as osp
 import torch
@@ -50,6 +51,63 @@ class _SingleGPUBatchNorm(nn.BatchNorm1d):
     def _check_input_dim(self, input):
         if input.dim() < 2:
             raise ValueError(f'expected at least 2D input (got {input.dim()}D input)')
+
+
+class ConvergedBestCheckpointHook(Hook):
+    """Save best validation checkpoint ONLY within the converged low-LR window (`epoch >= min_epoch`).
+
+    Eliminates early high-LR fluke spikes on small/biased validation splits (e.g. KITTI Car 0018 Ep10-20)
+    and selects by 3D IoU `success` instead of center-only `precision`. Keeps at most 1 converged-best file.
+    """
+
+    priority = 'LOW'
+
+    def __init__(self, min_epoch: int = 50, metric: str = 'success', rule: str = 'greater'):
+        self.min_epoch = int(min_epoch)
+        self.metric = str(metric)
+        self.rule = str(rule)
+        self.best_score = None
+        self.best_path = None
+
+    def _is_better(self, score: float) -> bool:
+        if self.best_score is None:
+            return True
+        if self.rule == 'greater':
+            return score > self.best_score
+        return score < self.best_score
+
+    def after_val_epoch(self, runner, metrics=None):
+        ep = runner.epoch  # In MMEngine ValLoop after train epoch, runner.epoch is 1-based completed epoch
+        if ep < self.min_epoch or not metrics:
+            return
+        # Match metric key (e.g. 'success' or 'val/success')
+        val = None
+        for k, v in metrics.items():
+            if k == self.metric or k.endswith('/' + self.metric):
+                val = float(v)
+                break
+        if val is None or not self._is_better(val):
+            return
+
+        self.best_score = val
+        model = runner.model.module if hasattr(runner.model, 'module') else runner.model
+        out_path = osp.join(runner.work_dir, f'best_converged_{self.metric}_epoch_{ep}.pth')
+        tmp_path = out_path + '.part'
+        torch.save(
+            {'meta': {'epoch': ep, 'best_metric': self.metric, 'best_score': val}, 'state_dict': model.state_dict()},
+            tmp_path,
+        )
+        os.replace(tmp_path, out_path)
+        for old in glob.glob(osp.join(runner.work_dir, f'best_converged_{self.metric}_epoch_*.pth')):
+            if osp.abspath(old) != osp.abspath(out_path):
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
+        self.best_path = out_path
+        runner.logger.info(
+            f'[ConvergedBestCheckpoint] New converged best {self.metric}={val:.3f} at epoch {ep} (>= {self.min_epoch}): {out_path}'
+        )
 
 
 class MilestoneCheckpointHook(Hook):
@@ -159,6 +217,15 @@ def main():
     milestones = cfg.get('milestone_epochs', None)
     if milestones:
         custom_hooks.append(MilestoneCheckpointHook(milestones=milestones))
+    conv_best = cfg.get('converged_best', None)
+    if isinstance(conv_best, dict):
+        custom_hooks.append(
+            ConvergedBestCheckpointHook(
+                min_epoch=conv_best.get('min_epoch', 50),
+                metric=conv_best.get('metric', 'success'),
+                rule=conv_best.get('rule', 'greater'),
+            )
+        )
 
     runner = Runner(
         model=cfg.model,

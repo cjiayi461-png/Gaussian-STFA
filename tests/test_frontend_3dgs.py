@@ -362,6 +362,62 @@ def test_no_duplicate_param_groups_for_mmengine_optim():
     print('[PASS] No duplicate parameter groups across arm1/2/3 (DefaultOptimWrapperConstructor / AdamW safe)')
 
 
+def test_converged_best_hook_and_ep100_resolution():
+    """Verify ConvergedBestCheckpointHook ignores Ep<50 flukes & resolve_checkpoints includes ep100 + converged best."""
+    try:
+        import pyquaternion  # noqa: F401
+    except ImportError:
+        for dmod in ('datasets', 'datasets.metrics', 'datasets.sampler'):
+            if dmod not in sys.modules:
+                m_stub = types.ModuleType(dmod)
+                m_stub.TrackAccuracy = object
+                m_stub.siammo_collate_fn = None
+                sys.modules[dmod] = m_stub
+
+    train_mod = _load_mod('train_entry', 'train.py')
+    res_mod = _load_mod('eval_3schemes_suite', os.path.join('scripts', 'eval_3schemes_suite.py'))
+
+    hook = train_mod.ConvergedBestCheckpointHook(min_epoch=50, metric='success', rule='greater')
+
+    class _DummyLogger:
+        def info(self, msg):
+            pass
+
+    class _DummyRunner:
+        def __init__(self, work_dir):
+            self.work_dir = work_dir
+            self.epoch = 0
+            self.model = torch.nn.Linear(4, 2)
+            self.logger = _DummyLogger()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        runner = _DummyRunner(tmp)
+        # Ep10 fluke high score (99.0) -> MUST be ignored because ep < 50!
+        runner.epoch = 10
+        hook.after_val_epoch(runner, metrics={'success': 99.0, 'precision': 99.5})
+        assert hook.best_path is None
+
+        # Ep55 converged score (75.8) -> saved!
+        runner.epoch = 55
+        hook.after_val_epoch(runner, metrics={'success': 75.8, 'precision': 88.1})
+        assert hook.best_path is not None and 'epoch_55.pth' in hook.best_path
+
+        # Ep60 higher converged score (76.1) -> replaces Ep55 file!
+        runner.epoch = 60
+        hook.after_val_epoch(runner, metrics={'success': 76.1, 'precision': 88.3})
+        assert 'epoch_60.pth' in hook.best_path
+        assert not os.path.exists(os.path.join(tmp, 'best_converged_success_epoch_55.pth'))
+
+        # Add legacy early best_precision_epoch_10.pth and epoch_100.pth -> verify resolve_checkpoints priority
+        for fn in ('milestone_epoch_40.pth', 'milestone_epoch_80.pth', 'epoch_100.pth', 'best_precision_epoch_10.pth'):
+            with open(os.path.join(tmp, fn), 'wb') as f:
+                f.write(b'ck')
+        cks = res_mod.resolve_checkpoints(tmp)
+        assert list(cks.keys()) == ['ep40', 'ep80', 'ep100', 'best'], f'Unexpected resolved keys: {cks}'
+        assert os.path.basename(cks['best']) == 'best_converged_success_epoch_60.pth'
+    print('[PASS] ConvergedBestCheckpointHook (ep>=50, success) & ep100 checkpoint resolution verified')
+
+
 def test_frontend_configs_syntax_and_no_test_leakage():
     cfg_dir = os.path.join(REPO_ROOT, 'configs', 'frontend_3dgs')
     files = sorted(f for f in os.listdir(cfg_dir) if f.endswith('.py'))
@@ -382,5 +438,6 @@ if __name__ == '__main__':
     test_e2e_forward_backward_amp_and_probes(dev)
     test_exact_3d_iou_and_axis_decomposition_and_analysis()
     test_no_duplicate_param_groups_for_mmengine_optim()
+    test_converged_best_hook_and_ep100_resolution()
     test_frontend_configs_syntax_and_no_test_leakage()
     print('\nAll Front-End 3DGS 4-Arm unit tests passed!')
