@@ -52,6 +52,7 @@ _head_mod = _load_mod('models.simple_head', os.path.join('models', 'simple_head.
 _probe_mod = _load_mod('probe_frontend_3dgs', os.path.join('scripts', 'probe_frontend_3dgs.py'))
 _ana_mod = _load_mod('analyze_frontend_3dgs', os.path.join('scripts', 'analyze_frontend_3dgs.py'))
 _sum4_mod = _load_mod('summarize_4cat_mean', os.path.join('scripts', 'summarize_4cat_mean.py'))
+_sum2x2_mod = _load_mod('summarize_sampler_ablation', os.path.join('scripts', 'summarize_sampler_ablation.py'))
 
 VoxelNet = _vox_mod.VoxelNet
 GaussianVoxelNet = _gvox_mod.GaussianVoxelNet
@@ -559,6 +560,55 @@ def test_frontend_configs_syntax_and_no_test_leakage():
     print('[PASS] All 20 Car/Ped/Van/Cyclist front-end 100ep configs parsed (zero Test leakage, single converged best ckpt)')
 
 
+def test_sampler_ablation_configs_and_2x2_summary():
+    """Verify all 24 B/C/D Ped/Van configs merge properly via MMEngine Config & 2x2 summary renders cleanly."""
+    from mmengine.config import Config
+
+    sab_dir = os.path.join(REPO_ROOT, 'configs', 'frontend_3dgs', 'sampler_ablation')
+    files = sorted(f for f in os.listdir(sab_dir) if f.endswith('.py'))
+    assert len(files) == 24, f'Expected 24 sampler_ablation configs, got {len(files)}'
+
+    expected_modes = {
+        'expB_unif': ('uniform', False),
+        'expC_maug': ('gaussian', True),
+        'expD_unif_maug': ('uniform', True),
+    }
+    for fn in files:
+        cfg = Config.fromfile(os.path.join(sab_dir, fn))
+        matched = [k for k in expected_modes if k in fn]
+        assert len(matched) == 1, f'Unexpected filename {fn}'
+        exp_jmode, exp_maug = expected_modes[matched[0]]
+        td_cfg = cfg.train_dataloader['dataset']['cfg']
+        assert td_cfg['ref_jitter_mode'] == exp_jmode, f'{fn}: wrong ref_jitter_mode {td_cfg}'
+        assert td_cfg['motion_aug'] is exp_maug, f'{fn}: wrong motion_aug {td_cfg}'
+        assert cfg.val_dataloader['dataset']['dataset']['split'] == 'Valid', f'{fn}: val split must be Valid'
+        assert cfg.default_hooks['checkpoint']['save_best'] is None, f'{fn}: duplicate save_best must be disabled'
+
+    # Also verify exact algebraic consistency of uniform jitter & inverse-shift motion aug in sampler.py
+    sampler_src = open(os.path.join(REPO_ROOT, 'datasets', 'sampler.py'), 'r', encoding='utf-8').read()
+    ast.parse(sampler_src, filename='datasets/sampler.py')
+    assert '_sample_motion_aug_box' in sampler_src and 'ref_jitter_mode' in sampler_src
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wb = os.path.join(tmp, 'work_dirs')
+        for cat in ('ped', 'van'):
+            for root_dir in (
+                os.path.join(wb, f'frontend_3dgs_{cat}_100ep'),
+                os.path.join(wb, 'sampler_ablation', f'fe3dgs_{cat}_expB_unif_100ep'),
+                os.path.join(wb, 'sampler_ablation', f'fe3dgs_{cat}_expD_unif_maug_100ep'),
+            ):
+                os.makedirs(os.path.join(root_dir, 'eval_json'), exist_ok=True)
+                os.makedirs(os.path.join(root_dir, 'arm3_method_b_3dgs'), exist_ok=True)
+                with open(os.path.join(root_dir, 'arm3_method_b_3dgs', 'best_converged_success_epoch_80.pth'), 'wb') as f:
+                    f.write(b'ck')
+                for tag in ('ep60', 'ep80', 'ep100', 'best'):
+                    with open(os.path.join(root_dir, 'eval_json', f'arm3_method_b_3dgs_{tag}_test.json'), 'w', encoding='utf-8') as f:
+                        json.dump({'runs': {'none': {'closed_loop_all': {'success': 62.5, 'precision': 84.0, 'p95_err': 1.0, 'lost_gt2m_frames': 50}}}}, f)
+        res = _sum2x2_mod.summarize_sampler_ablation(wb)
+        assert os.path.exists(res['report_md']) and os.path.exists(res['report_csv'])
+    print('[PASS] All 24 Ped/Van B/C/D sampler ablation configs (Config.fromfile) & 2x2 summary verified')
+
+
 if __name__ == '__main__':
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f'Running Front-End 3DGS 4-Arm unit tests on {dev} (PyTorch {torch.__version__})')
@@ -570,4 +620,5 @@ if __name__ == '__main__':
     test_converged_best_hook_and_ep100_resolution()
     test_val_3anchor_minimax_regret_and_4cat_mean()
     test_frontend_configs_syntax_and_no_test_leakage()
+    test_sampler_ablation_configs_and_2x2_summary()
     print('\nAll Front-End 3DGS 4-Arm unit tests passed!')

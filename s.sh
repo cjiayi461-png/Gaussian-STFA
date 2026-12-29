@@ -11,27 +11,23 @@ fi
 
 echo ""
 echo "================ 2. Live Processes ==============="
-ps -eo pid,ppid,etime,cmd | grep -E "(_fe_gpu_worker\.sh|run_lab_3schemes|train\.py|eval_ablation\.py|watch_up\.py)" | grep -v "grep -E" || echo "(no active training or watch_up processes)"
+ps -eo pid,ppid,etime,cmd | grep -E "(_fe_gpu_worker\.sh|run_lab_3schemes|train\.py|eval_ablation\.py|probe_frontend_3dgs\.py|watch_up\.py)" | grep -v "grep -E" || echo "(no active training or watch_up processes)"
 echo ""
 echo "================ 2b. Disk & Mount Health ========="
 df -h / /2TB 2>/dev/null | head -n 4
 mount | grep ' on / ' 2>/dev/null || true
 
 echo ""
-echo "================ 3. Arm Queue Progress ==========="
+echo "================ 3. Sampler 2x2 Queue (Van & Ped: B/C/D) ==========="
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for CAT in car ped van cyc; do
-  FOUND_WR=""
-  for WR in "${REPO_ROOT}/work_dirs/frontend_3dgs_${CAT}_100ep" "/2TB/cjy/work_dirs/Gaussian-STFA-FE/frontend_3dgs_${CAT}_100ep" "/2TB/cjy/work_dirs/Gaussian-STFA/fe3dgs_${CAT}_100ep"; do
-    if [[ -d "${WR}" ]]; then
-      FOUND_WR="${WR}"
-      break
-    fi
-  done
-  for ARM in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
-    STATUS="pending"
-    if [[ -n "${FOUND_WR}" ]]; then
-      AD="${FOUND_WR}/${ARM}"
+WORK_BASE="${REPO_ROOT}/work_dirs"
+[[ "${REPO_ROOT}" == /2TB/cjy/* ]] || WORK_BASE="/2TB/cjy/work_dirs/Gaussian-STFA-FE"
+for CAT in van ped; do
+  for EXP in expB_unif expC_maug expD_unif_maug; do
+    WR="${WORK_BASE}/sampler_ablation/fe3dgs_${CAT}_${EXP}_100ep"
+    for ARM in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
+      STATUS="pending"
+      AD="${WR}/${ARM}"
       if [[ -f "${AD}/.eval_done" ]]; then
         STATUS="DONE ($(cat "${AD}/.eval_done"))"
       elif [[ -d "${AD}/.claim_lock" ]]; then
@@ -41,8 +37,8 @@ for CAT in car ped van cyc; do
       elif [[ -f "${AD}/last_checkpoint" ]]; then
         STATUS="PARTIAL ($(basename "$(cat "${AD}/last_checkpoint")"))"
       fi
-    fi
-    printf "  [%-3s] %-24s : %s\n" "${CAT}" "${ARM}" "${STATUS}"
+      printf "  [%-3s/%-14s] %-24s : %s\n" "${CAT}" "${EXP}" "${ARM}" "${STATUS}"
+    done
   done
 done
 

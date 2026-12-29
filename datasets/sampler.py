@@ -50,7 +50,14 @@ class TrainSampler(Dataset):
         self.flip = bool(cfg.get('flip', False))
         self.search_thr = cfg.get('search_thr', 5)
         self.target_thr = cfg.get('target_thr', None)
+        self.ref_jitter_mode = str(cfg.get('ref_jitter_mode', 'gaussian')).lower()
+        if self.ref_jitter_mode not in ('gaussian', 'uniform'):
+            raise ValueError(f'Unsupported ref_jitter_mode: {self.ref_jitter_mode}')
         self.box_jitter = cfg.get('box_jitter', (0.3, 0.3, 0.1, 5.0))
+        self.ref_jitter_uniform = cfg.get('ref_jitter_uniform', (0.3, 0.3, 0.1, 6.0))
+        self.motion_aug = bool(cfg.get('motion_aug', False))
+        self.motion_aug_sigma = cfg.get('motion_aug_sigma', (0.3, 0.2, 0.1))
+        self.motion_aug_clip_sigma = float(cfg.get('motion_aug_clip_sigma', 3.0))
 
         # Index all valid consecutive frame pairs (tracklet_id, frame_id) where frame_id >= 1
         self.pairs = []
@@ -66,15 +73,42 @@ class TrainSampler(Dataset):
     def _sample_ref_box(self, prev_box, cand_id):
         if cand_id == 0:
             return copy.deepcopy(prev_box)
-        sx, sy, sz, syaw = self.box_jitter
-        offset = [
-            float(np.clip(np.random.randn() * sx, -2.0 * sx, 2.0 * sx)),
-            float(np.clip(np.random.randn() * sy, -2.0 * sy, 2.0 * sy)),
-            float(np.clip(np.random.randn() * sz, -2.0 * sz, 2.0 * sz)),
-            float(np.clip(np.random.randn() * syaw, -2.0 * syaw, 2.0 * syaw)),
-        ]
+        if self.ref_jitter_mode == 'uniform':
+            ux, uy, uz, uyaw = self.ref_jitter_uniform
+            offset = [
+                float(np.random.uniform(-ux, ux)),
+                float(np.random.uniform(-uy, uy)),
+                float(np.random.uniform(-uz, uz)),
+                float(np.random.uniform(-uyaw, uyaw)),
+            ]
+        else:
+            sx, sy, sz, syaw = self.box_jitter
+            offset = [
+                float(np.clip(np.random.randn() * sx, -2.0 * sx, 2.0 * sx)),
+                float(np.clip(np.random.randn() * sy, -2.0 * sy, 2.0 * sy)),
+                float(np.clip(np.random.randn() * sz, -2.0 * sz, 2.0 * sz)),
+                float(np.clip(np.random.randn() * syaw, -2.0 * syaw, 2.0 * syaw)),
+            ]
         return points_utils.getOffsetBB(
             prev_box, offset, degrees=True, use_z=True, limit_box=False
+        )
+
+    def _sample_motion_aug_box(self, ref_bb, cand_id):
+        """Apply paper current-frame motion aug N(0, (0.3, 0.2, 0.1)) via inverse-shifted crop box.
+
+        Cropping frame t with `ref_bb` shifted by `-delta` shifts both frame-t points and target
+        box center by `+delta` in `ref_bb` local coordinates while keeping target points rigidly
+        aligned inside the augmented GT box with zero cut-paste seams.
+        """
+        if not self.motion_aug or cand_id == 0:
+            return ref_bb
+        mx, my, mz = self.motion_aug_sigma
+        c = self.motion_aug_clip_sigma
+        dx = float(np.clip(np.random.randn() * mx, -c * mx, c * mx))
+        dy = float(np.clip(np.random.randn() * my, -c * my, c * my))
+        dz = float(np.clip(np.random.randn() * mz, -c * mz, c * mz))
+        return points_utils.getOffsetBB(
+            ref_bb, [-dx, -dy, -dz, 0.0], degrees=True, use_z=True, limit_box=False
         )
 
     def __getitem__(self, index):
@@ -94,14 +128,15 @@ class TrainSampler(Dataset):
         this_bb = this_frame['3d_bbox']
 
         ref_bb = self._sample_ref_box(prev_bb, cand_id)
+        this_crop_bb = self._sample_motion_aug_box(ref_bb, cand_id)
 
         prev_crop = points_utils.crop_pc_in_range(prev_pc, ref_bb, self.point_cloud_range)
-        this_crop = points_utils.crop_pc_in_range(this_pc, ref_bb, self.point_cloud_range)
+        this_crop = points_utils.crop_pc_in_range(this_pc, this_crop_bb, self.point_cloud_range)
 
         prev_pts = prev_crop.points.T.astype(np.float32)
         this_pts = this_crop.points.T.astype(np.float32)
 
-        label = _relative_box_label(ref_bb, this_bb)
+        label = _relative_box_label(this_crop_bb, this_bb)
 
         if self.flip and np.random.rand() < 0.5:
             prev_pts[:, 1] = -prev_pts[:, 1]

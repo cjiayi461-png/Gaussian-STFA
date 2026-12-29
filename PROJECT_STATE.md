@@ -1,8 +1,8 @@
 # Gaussian-STFA Project State
 
-- **Updated**: 2026-12-29 19:26 (UTC+8)
+- **Updated**: 2026-12-30 01:12 (UTC+8)
 - **Repo**: `https://github.com/cjiayi461-png/Gaussian-STFA` (`main`, SSH `git@github.com:cjiayi461-png/Gaussian-STFA.git`)
-- **Current Strategic Focus**: **Front-End `GaussianVoxelNet` 3D Gaussian Feature Aggregation** (retaining original `STFA` + `SimpleHead`; `+2,832` params) across all 4 KITTI categories (`Car`, `Pedestrian`, `Van`, `Cyclist`) + official 14,068-frame weighted `Mean`.
+- **Current Strategic Focus**: **Front-End `GaussianVoxelNet` 3D Gaussian Feature Aggregation** (`+2,832` params) — 4-category Experiment A complete (`Arm 3` #1 on all protocols); now running **2×2 Sampler Ablation (`B/C/D` × 4 arms on `Van` & `Pedestrian`, 24 runs)** to test paper uniform ref-box jitter `U(-0.3m,0.3m)/U(-6°,6°)` + current-frame motion aug `N(0,(0.3,0.2,0.1))` without sparse-sample filtering.
 
 ## 1. Environments & Active Tasks
 - `[Windows]` Local workspace: `D:\code\Gaussian-STFA` (code, unit tests, analysis; Drive sync at `E:\我的云端硬盘\Gaussian-STFA\frontend_3dgs_20261228\` & `E:\我的云端硬盘\Gaussian-STFA-Weights\`).
@@ -10,7 +10,7 @@
 - `[Lab Server: ubuntu-C246-WU4]` `2 × RTX 2080 Ti`, isolated under `/2TB/cjy/`:
   - Env: `/2TB/cjy/envs/stfa_cjy` (`LD_LIBRARY_PATH` must be empty), Dataset: `/2TB/cjy/kitti_link`.
   - Launchers: `r0.sh` (GPU 0), `r1.sh` (GPU 1), `w.sh` (`watch_up.py` -> ModelScope -> GitHub Actions -> Drive), `s.sh` (4-category status), `e100.sh` (`ep100` + `val-3anchor` backfill).
-  - **Next Queue (`r0.sh` + `r1.sh`)**: Backfills read-only `val-3anchor` on completed `Car` & `Pedestrian`, trains & evaluates `Van` (4 arms, 100ep) and `Cyclist` (4 arms, 100ep), and writes `work_dirs/Frontend_3DGS_4Category_Summary.{md,csv}`.
+  - **Next Queue (`r0.sh` + `r1.sh`)**: 24-task Sampler 2×2 Ablation (`Van` B/C/D × 4 arms then `Ped` B/C/D × 4 arms) isolated under `work_dirs/sampler_ablation/`, auto-generating `Sampler_Ablation_2x2_Report.{md,csv}`.
 
 ## 2. Completed Experimental Milestones & Verdicts
 1. **Stage 1 (40ep) & Ep125 Continuation (`reports/Gaussian_STFA_Ep125_Report.md`)**:
@@ -39,5 +39,13 @@
   3. Official 4-Category KITTI `Mean = (6424*Car + 6088*Ped + 1248*Van + 308*Cyclist) / 14068` aggregated automatically by `scripts/summarize_4cat_mean.py`.
   4. `watch_up.py` defers `best_*.pth` uploads until `epoch_100.pth` or `.eval_done` exists.
 
+5. **Front-End 3DGS Complete 4-Category Experiment A Summary (`Frontend_3DGS_4Category_Summary.md`, ALL 16 ARMS DONE)**:
+   - Official 14,068-frame weighted `Mean` (`Arm 0 -> Arm 1 -> Arm 2 -> Arm 3`):
+     - `Ep50–100 Max Val-S`: `61.18/79.52 -> 62.09/79.95 -> 63.67/82.10 -> 64.14/83.18` (**`+2.96 / +3.66 pp`**)
+     - `3-Anchor Val Minimax-Regret`: `62.71/81.09 -> 61.94/79.79 -> 63.32/81.71 -> 64.18/83.18` (**`+1.47 / +2.09 pp`**)
+     - `Fixed Ep60`: `61.41/79.90 -> 63.09/81.11 -> 61.57/80.84 -> 65.40/84.43` (**`+3.99 / +4.53 pp`**)
+     - `Fixed Ep80`: `62.11/80.99 -> 63.57/81.84 -> 62.13/80.16 -> 64.78/83.72` (**`+2.67 / +2.73 pp`**)
+     - `Fixed Ep100`: `61.75/79.63 -> 61.51/79.00 -> 61.94/79.98 -> 64.39/82.94` (**`+2.64 / +3.31 pp`**)
+
 ## 4. Next Immediate Actions
-1. Run `git -c http.version=HTTP/1.1 pull && bash r0.sh && bash r1.sh` on `ubuntu-C246-WU4` (`/2TB/cjy/Gaussian-STFA-FE`) to complete `Van` + `Cyclist` 4-arm 100ep runs, `val-3anchor` rechecks, and `Frontend_3DGS_4Category_Summary.{md,csv}`.
+1. Run `git -c http.version=HTTP/1.1 pull && bash r0.sh && bash r1.sh` on `ubuntu-C246-WU4` (`/2TB/cjy/Gaussian-STFA-FE`) to launch the 24-run `Van` + `Pedestrian` B/C/D sampler ablation (~13h dual-GPU).
