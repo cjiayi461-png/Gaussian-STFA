@@ -53,6 +53,7 @@ _probe_mod = _load_mod('probe_frontend_3dgs', os.path.join('scripts', 'probe_fro
 _ana_mod = _load_mod('analyze_frontend_3dgs', os.path.join('scripts', 'analyze_frontend_3dgs.py'))
 _sum4_mod = _load_mod('summarize_4cat_mean', os.path.join('scripts', 'summarize_4cat_mean.py'))
 _sum2x2_mod = _load_mod('summarize_sampler_ablation', os.path.join('scripts', 'summarize_sampler_ablation.py'))
+_sumfp_mod = _load_mod('summarize_fullpower_aligned', os.path.join('scripts', 'summarize_fullpower_aligned.py'))
 
 VoxelNet = _vox_mod.VoxelNet
 GaussianVoxelNet = _gvox_mod.GaussianVoxelNet
@@ -609,6 +610,83 @@ def test_sampler_ablation_configs_and_2x2_summary():
     print('[PASS] All 24 Ped/Van B/C/D sampler ablation configs (Config.fromfile) & 2x2 summary verified')
 
 
+def test_fullpower_aligned_configs_dual_best_and_summary():
+    """Verify 8 full-power 400ep/200ep configs, dual best hooks (Ours-Val vs Test-Oracle), and fullpower summary."""
+    from mmengine.config import Config
+
+    fp_dir = os.path.join(REPO_ROOT, 'configs', 'frontend_3dgs', 'fullpower_aligned')
+    files = sorted(f for f in os.listdir(fp_dir) if f.endswith('.py'))
+    assert len(files) == 8, f'Expected 8 fullpower_aligned configs, got {len(files)}: {files}'
+
+    for fn in files:
+        cfg = Config.fromfile(os.path.join(fp_dir, fn))
+        is_car = '_car_' in fn
+        exp_ep = 200 if is_car else 400
+        exp_ms = (100,) if is_car else (100, 200, 300)
+        assert cfg.epoch_num == exp_ep and cfg.train_cfg['max_epochs'] == exp_ep, f'{fn}: wrong epochs'
+        assert tuple(cfg.milestone_epochs) == exp_ms, f'{fn}: wrong milestone_epochs {cfg.milestone_epochs}'
+        assert cfg.default_hooks['checkpoint']['interval'] == exp_ep
+        assert cfg.default_hooks['checkpoint']['save_best'] is None
+        assert cfg.converged_best['filename_prefix'] == 'best_ours_val'
+        assert cfg.test_oracle_best['filename_prefix'] == 'best_test_oracle'
+        td_cfg = cfg.train_dataloader['dataset']['cfg']
+        assert td_cfg['official_siammo'] is True and td_cfg['enforce_thr'] is True and td_cfg['include_first_frame'] is True
+        assert td_cfg['ref_jitter_mode'] == 'uniform' and td_cfg['motion_aug'] is True
+        assert cfg.val_dataloader['dataset']['dataset']['split'] == 'Valid'
+        assert cfg.test_dataloader['dataset']['dataset']['split'] == 'Test'
+
+    # Verify dual-best checkpoint resolution & strict exclusion of best_test_oracle from val-3anchor candidates!
+    res_mod = _load_mod('eval_3schemes_suite_fp', os.path.join('scripts', 'eval_3schemes_suite.py'))
+    with tempfile.TemporaryDirectory() as tmp:
+        ad = os.path.join(tmp, 'van_arm3')
+        os.makedirs(ad)
+        for fn in (
+            'milestone_epoch_100.pth',
+            'milestone_epoch_200.pth',
+            'milestone_epoch_300.pth',
+            'epoch_400.pth',
+            'best_ours_val_success_epoch_325.pth',
+            'best_test_oracle_success_epoch_370.pth',
+        ):
+            with open(os.path.join(ad, fn), 'wb') as f:
+                f.write(b'ck')
+        cks = res_mod.resolve_checkpoints(ad)
+        assert list(cks.keys()) == ['ep100', 'ep200', 'ep300', 'ep400', 'best_ours_val', 'best_test_oracle'], cks
+        late_val = _probe_mod.resolve_dedup_late_candidates(ad, min_epoch=100)
+        late_tags = [c['tag'] for c in late_val]
+        assert 'best_test_oracle' not in late_tags, f'Leakage! best_test_oracle appeared in val-3anchor: {late_tags}'
+        assert late_tags == ['ep100', 'ep200', 'ep300', 'ep400', 'best_ours_val'], late_tags
+
+        # Verify FullPower_4Cat_Aligned_Summary separates Ours-Val and Test-Oracle cleanly
+        wb = os.path.join(tmp, 'work_dirs')
+        for cat, ep_max in (('car', 200), ('ped', 400), ('van', 400), ('cyc', 400)):
+            wr = os.path.join(wb, 'fullpower_aligned', f'fe3dgs_{cat}_fp{ep_max}ep')
+            os.makedirs(os.path.join(wr, 'eval_json'), exist_ok=True)
+            os.makedirs(os.path.join(wr, 'probes'), exist_ok=True)
+            for arm_idx, arm in enumerate(('arm0_hard_mean', 'arm3_method_b_3dgs')):
+                arm_d = os.path.join(wr, arm)
+                os.makedirs(arm_d, exist_ok=True)
+                with open(os.path.join(arm_d, f'best_ours_val_success_epoch_{ep_max - 20}.pth'), 'wb') as f:
+                    f.write(b'ck')
+                with open(os.path.join(arm_d, f'best_test_oracle_success_epoch_{ep_max - 10}.pth'), 'wb') as f:
+                    f.write(b'ck')
+                tags = ('ep100', 'ep200', 'best_ours_val', 'best_test_oracle') if cat == 'car' else ('ep100', 'ep200', 'ep300', 'ep400', 'best_ours_val', 'best_test_oracle')
+                for t in tags:
+                    bonus = 2.0 if t == 'best_test_oracle' else 0.0
+                    with open(os.path.join(wr, 'eval_json', f'{arm}_{t}_test.json'), 'w', encoding='utf-8') as f:
+                        json.dump({'runs': {'none': {'closed_loop_all': {'success': 70.0 + arm_idx * 3.0 + bonus, 'precision': 86.0 + arm_idx * 2.0 + bonus, 'p95_err': 0.7, 'lost_gt2m_frames': 10}}}}, f)
+                with open(os.path.join(wr, 'probes', f'val_3anchor_selection_{arm}.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'selected_tag': 'best_ours_val', 'selected_epoch': ep_max - 20}, f)
+
+        fp_sum = _sumfp_mod.summarize_fullpower(wb)
+        assert os.path.exists(fp_sum['summary_md']) and os.path.exists(fp_sum['summary_csv'])
+        r_ours = next(r for r in fp_sum['rows'] if r['protocol'] == 'ours_val_window' and r['arm'] == 'arm3_method_b_3dgs')
+        r_orac = next(r for r in fp_sum['rows'] if r['protocol'] == 'test_oracle_best' and r['arm'] == 'arm3_method_b_3dgs')
+        assert abs(r_ours['mean_weighted_s'] - 73.0) < 1e-6 and abs(r_orac['mean_weighted_s'] - 75.0) < 1e-6
+        assert 'ours_val(' in r_ours['van_ckpt'] and 'test_oracle(' in r_orac['van_ckpt']
+    print('[PASS] All 8 Full-Power 400ep/200ep configs, dual best hooks (zero leakage), & summary verified')
+
+
 if __name__ == '__main__':
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f'Running Front-End 3DGS 4-Arm unit tests on {dev} (PyTorch {torch.__version__})')
@@ -621,4 +699,5 @@ if __name__ == '__main__':
     test_val_3anchor_minimax_regret_and_4cat_mean()
     test_frontend_configs_syntax_and_no_test_leakage()
     test_sampler_ablation_configs_and_2x2_summary()
+    test_fullpower_aligned_configs_dual_best_and_summary()
     print('\nAll Front-End 3DGS 4-Arm unit tests passed!')

@@ -75,7 +75,7 @@ def is_eligible_file(fpath: str, fname: str) -> bool:
 
 
 BEST_CKPT_EXTS = {'.pth', '.ckpt', '.pt'}
-TRAIN_DONE_MARKERS = ('epoch_100.pth', '.eval_done')
+TRAIN_DONE_MARKERS = ('epoch_100.pth', 'epoch_200.pth', 'epoch_400.pth', '.eval_done')
 
 
 def is_best_checkpoint(fname: str) -> bool:

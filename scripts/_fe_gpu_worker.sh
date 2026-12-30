@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Background single-GPU worker invoked via `setsid` from `r0.sh` (GPU 0) or `r1.sh` (GPU 1).
-# Runs the 2x2 Sampler Ablation (Experiments B, C, D x 4 Front-End Arms on Van & Pedestrian = 24 runs)
-# in isolated `work_dirs/sampler_ablation/` without touching existing Experiment A results.
+# Runs the Full-Power Official-Aligned 4-Category Experiment (Cyclist/Van/Pedestrian 400ep + Car 200ep, Arm 0 vs Arm 3 = 8 runs)
+# in isolated `work_dirs/fullpower_aligned/` with dual clearly-labeled best checkpoints (`best_ours_val` & `best_test_oracle`).
 set -euo pipefail
 
 GPU_SLOT="${1:?Missing GPU slot}"
@@ -50,7 +50,7 @@ ulimit -Sn 65536 2>/dev/null || true
 SEED=42
 
 echo "=================================================================="
-echo "[FE-Worker] Started Sampler 2x2 Ablation at $(date '+%F %T') | PID=$$ | GPU=${GPU_SLOT}"
+echo "[FE-Worker] Started Full-Power Aligned 4-Cat Queue at $(date '+%F %T') | PID=$$ | GPU=${GPU_SLOT}"
 echo "[FE-Worker] LD=[${LD_LIBRARY_PATH:-}] TMPDIR=${TMPDIR} PYTHON=${PYTHON_BIN} KITTI_DATA_DIR=${KITTI_DATA_DIR}"
 echo "=================================================================="
 
@@ -58,32 +58,17 @@ echo "=================================================================="
 
 "${PYTHON_BIN}" -B tests/test_frontend_3dgs.py
 
-# 24 tasks: Van (B/C/D x 4 arms, ~3.5h dual-GPU) first for fast signal, then Pedestrian (B/C/D x 4 arms, ~9.5h dual-GPU)
+# Ordered fastest-first so dual GPUs run Arm 0 & Arm 3 side-by-side per category:
+#   1) Cyclist 400ep (~1.2h) -> 2) Van 400ep (~1.6h) -> 3) Pedestrian 400ep (~6.0h) -> 4) Car 200ep (~7.5h)
 TASKS=(
-  "van:expB_unif:arm0_hard_mean:configs/frontend_3dgs/sampler_ablation/kitti_van_expB_unif_arm0_hard_mean.py"
-  "van:expB_unif:arm1_ctrl_a_geom:configs/frontend_3dgs/sampler_ablation/kitti_van_expB_unif_arm1_ctrl_a_geom.py"
-  "van:expB_unif:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/sampler_ablation/kitti_van_expB_unif_arm2_ctrl_b0_trilinear.py"
-  "van:expB_unif:arm3_method_b_3dgs:configs/frontend_3dgs/sampler_ablation/kitti_van_expB_unif_arm3_method_b_3dgs.py"
-  "van:expC_maug:arm0_hard_mean:configs/frontend_3dgs/sampler_ablation/kitti_van_expC_maug_arm0_hard_mean.py"
-  "van:expC_maug:arm1_ctrl_a_geom:configs/frontend_3dgs/sampler_ablation/kitti_van_expC_maug_arm1_ctrl_a_geom.py"
-  "van:expC_maug:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/sampler_ablation/kitti_van_expC_maug_arm2_ctrl_b0_trilinear.py"
-  "van:expC_maug:arm3_method_b_3dgs:configs/frontend_3dgs/sampler_ablation/kitti_van_expC_maug_arm3_method_b_3dgs.py"
-  "van:expD_unif_maug:arm0_hard_mean:configs/frontend_3dgs/sampler_ablation/kitti_van_expD_unif_maug_arm0_hard_mean.py"
-  "van:expD_unif_maug:arm1_ctrl_a_geom:configs/frontend_3dgs/sampler_ablation/kitti_van_expD_unif_maug_arm1_ctrl_a_geom.py"
-  "van:expD_unif_maug:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/sampler_ablation/kitti_van_expD_unif_maug_arm2_ctrl_b0_trilinear.py"
-  "van:expD_unif_maug:arm3_method_b_3dgs:configs/frontend_3dgs/sampler_ablation/kitti_van_expD_unif_maug_arm3_method_b_3dgs.py"
-  "ped:expB_unif:arm0_hard_mean:configs/frontend_3dgs/sampler_ablation/kitti_ped_expB_unif_arm0_hard_mean.py"
-  "ped:expB_unif:arm1_ctrl_a_geom:configs/frontend_3dgs/sampler_ablation/kitti_ped_expB_unif_arm1_ctrl_a_geom.py"
-  "ped:expB_unif:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/sampler_ablation/kitti_ped_expB_unif_arm2_ctrl_b0_trilinear.py"
-  "ped:expB_unif:arm3_method_b_3dgs:configs/frontend_3dgs/sampler_ablation/kitti_ped_expB_unif_arm3_method_b_3dgs.py"
-  "ped:expC_maug:arm0_hard_mean:configs/frontend_3dgs/sampler_ablation/kitti_ped_expC_maug_arm0_hard_mean.py"
-  "ped:expC_maug:arm1_ctrl_a_geom:configs/frontend_3dgs/sampler_ablation/kitti_ped_expC_maug_arm1_ctrl_a_geom.py"
-  "ped:expC_maug:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/sampler_ablation/kitti_ped_expC_maug_arm2_ctrl_b0_trilinear.py"
-  "ped:expC_maug:arm3_method_b_3dgs:configs/frontend_3dgs/sampler_ablation/kitti_ped_expC_maug_arm3_method_b_3dgs.py"
-  "ped:expD_unif_maug:arm0_hard_mean:configs/frontend_3dgs/sampler_ablation/kitti_ped_expD_unif_maug_arm0_hard_mean.py"
-  "ped:expD_unif_maug:arm1_ctrl_a_geom:configs/frontend_3dgs/sampler_ablation/kitti_ped_expD_unif_maug_arm1_ctrl_a_geom.py"
-  "ped:expD_unif_maug:arm2_ctrl_b0_trilinear:configs/frontend_3dgs/sampler_ablation/kitti_ped_expD_unif_maug_arm2_ctrl_b0_trilinear.py"
-  "ped:expD_unif_maug:arm3_method_b_3dgs:configs/frontend_3dgs/sampler_ablation/kitti_ped_expD_unif_maug_arm3_method_b_3dgs.py"
+  "cyc:400:arm0_hard_mean:configs/frontend_3dgs/fullpower_aligned/kitti_cyc_fp400_arm0_hard_mean.py"
+  "cyc:400:arm3_method_b_3dgs:configs/frontend_3dgs/fullpower_aligned/kitti_cyc_fp400_arm3_method_b_3dgs.py"
+  "van:400:arm0_hard_mean:configs/frontend_3dgs/fullpower_aligned/kitti_van_fp400_arm0_hard_mean.py"
+  "van:400:arm3_method_b_3dgs:configs/frontend_3dgs/fullpower_aligned/kitti_van_fp400_arm3_method_b_3dgs.py"
+  "ped:400:arm0_hard_mean:configs/frontend_3dgs/fullpower_aligned/kitti_ped_fp400_arm0_hard_mean.py"
+  "ped:400:arm3_method_b_3dgs:configs/frontend_3dgs/fullpower_aligned/kitti_ped_fp400_arm3_method_b_3dgs.py"
+  "car:200:arm0_hard_mean:configs/frontend_3dgs/fullpower_aligned/kitti_car_fp200_arm0_hard_mean.py"
+  "car:200:arm3_method_b_3dgs:configs/frontend_3dgs/fullpower_aligned/kitti_car_fp200_arm3_method_b_3dgs.py"
 )
 
 claim_arm() {
@@ -116,57 +101,54 @@ resolve_work_base() {
   fi
 }
 
-resolve_exp_root() {
+resolve_fp_root() {
   local CAT="$1"
-  local EXP="$2"
-  echo "$(resolve_work_base)/sampler_ablation/fe3dgs_${CAT}_${EXP}_100ep"
+  local EP_MAX="$2"
+  echo "$(resolve_work_base)/fullpower_aligned/fe3dgs_${CAT}_fp${EP_MAX}ep"
 }
 
-update_sampler_2x2_summary() {
+update_fullpower_summary() {
   local WORK_BASE
   WORK_BASE="$(resolve_work_base)"
-  mkdir -p "${WORK_BASE}/sampler_ablation"
-  local SUM_LOCK="${WORK_BASE}/sampler_ablation/.sum2x2_lock"
+  mkdir -p "${WORK_BASE}/fullpower_aligned"
+  local SUM_LOCK="${WORK_BASE}/fullpower_aligned/.sum_fp_lock"
   if claim_arm "${SUM_LOCK}"; then
-    "${PYTHON_BIN}" -B scripts/summarize_sampler_ablation.py --work-base "${WORK_BASE}" || true
+    "${PYTHON_BIN}" -B scripts/summarize_fullpower_aligned.py --work-base "${WORK_BASE}" || true
     rm -rf "${SUM_LOCK}" 2>/dev/null || true
   fi
 }
 
-try_finalize_exp() {
+try_finalize_fp_cat() {
   local CAT="$1"
-  local EXP="$2"
+  local EP_MAX="$2"
   local WORK_ROOT
-  WORK_ROOT="$(resolve_exp_root "${CAT}" "${EXP}")"
-  for A in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
+  WORK_ROOT="$(resolve_fp_root "${CAT}" "${EP_MAX}")"
+  for A in arm0_hard_mean arm3_method_b_3dgs; do
     [[ -f "${WORK_ROOT}/${A}/.eval_done" ]] || return 0
   done
 
   local ANA_LOCK="${WORK_ROOT}/.analysis_lock"
   if mkdir "${ANA_LOCK}" 2>/dev/null; then
-    echo "[FE-Worker] All 4 arms of [${CAT}/${EXP}] complete! Running 7-DoF box-decompose & 4-figure report..."
-    local CAND_CSV="${WORK_ROOT}/per_frame/arm3_method_b_3dgs_best_test_per_frame.csv"
-    local BASE0_CSV="${WORK_ROOT}/per_frame/arm0_hard_mean_best_test_per_frame.csv"
-    local BASE2_CSV="${WORK_ROOT}/per_frame/arm2_ctrl_b0_trilinear_best_test_per_frame.csv"
-    if [[ ! -f "${WORK_ROOT}/probes/box_decompose_3dgs_vs_orig.json" && -f "${CAND_CSV}" && -f "${BASE0_CSV}" ]]; then
-      "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py box-decompose \
-        --base-csv "${BASE0_CSV}" --cand-csv "${CAND_CSV}" \
-        --out "${WORK_ROOT}/probes/box_decompose_3dgs_vs_orig.json"
-    fi
-    if [[ ! -f "${WORK_ROOT}/probes/box_decompose_3dgs_vs_trilinear.json" && -f "${CAND_CSV}" && -f "${BASE2_CSV}" ]]; then
-      "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py box-decompose \
-        --base-csv "${BASE2_CSV}" --cand-csv "${CAND_CSV}" \
-        --out "${WORK_ROOT}/probes/box_decompose_3dgs_vs_trilinear.json"
-    fi
+    echo "[FE-Worker] Both F0 & F3 of [${CAT} fp${EP_MAX}ep] complete! Running 7-DoF box-decompose & report..."
+    for BTAG in best_ours_val best_test_oracle "ep${EP_MAX}"; do
+      local CAND_CSV="${WORK_ROOT}/per_frame/arm3_method_b_3dgs_${BTAG}_test_per_frame.csv"
+      local BASE0_CSV="${WORK_ROOT}/per_frame/arm0_hard_mean_${BTAG}_test_per_frame.csv"
+      local OUT_DEC="${WORK_ROOT}/probes/box_decompose_${BTAG}_3dgs_vs_orig.json"
+      if [[ ! -f "${OUT_DEC}" && -f "${CAND_CSV}" && -f "${BASE0_CSV}" ]]; then
+        "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py box-decompose \
+          --base-csv "${BASE0_CSV}" --cand-csv "${CAND_CSV}" \
+          --out "${OUT_DEC}"
+      fi
+    done
     "${PYTHON_BIN}" -B scripts/analyze_frontend_3dgs.py --work-root "${WORK_ROOT}"
-    echo "[FE-Worker] [${CAT}/${EXP}] Report ready: ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md"
+    echo "[FE-Worker] [${CAT} fp${EP_MAX}ep] Report ready: ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md"
   fi
-  update_sampler_2x2_summary
+  update_fullpower_summary
 }
 
 for item in "${TASKS[@]}"; do
-  IFS=':' read -r CAT EXP ARM CFG <<< "${item}"
-  WORK_ROOT="$(resolve_exp_root "${CAT}" "${EXP}")"
+  IFS=':' read -r CAT EP_MAX ARM CFG <<< "${item}"
+  WORK_ROOT="$(resolve_fp_root "${CAT}" "${EP_MAX}")"
   ARM_DIR="${WORK_ROOT}/${ARM}"
   mkdir -p "${ARM_DIR}" "${WORK_ROOT}/eval_json" "${WORK_ROOT}/per_frame" "${WORK_ROOT}/probes"
 
@@ -175,12 +157,12 @@ for item in "${TASKS[@]}"; do
   fi
 
   if ! claim_arm "${ARM_DIR}/.claim_lock"; then
-    echo "[FE-Worker] [${CAT}/${EXP}/${ARM}] already claimed by peer GPU, moving to next task..."
+    echo "[FE-Worker] [${CAT}/fp${EP_MAX}ep/${ARM}] already claimed by peer GPU, moving to next task..."
     continue
   fi
 
-  echo "[FE-Worker] >>> Claimed [${CAT}/${EXP}/${ARM}] on GPU ${GPU_SLOT} at $(date '+%F %T')"
-  if [[ ! -f "${ARM_DIR}/epoch_100.pth" ]]; then
+  echo "[FE-Worker] >>> Claimed [${CAT}/fp${EP_MAX}ep/${ARM}] on GPU ${GPU_SLOT} at $(date '+%F %T')"
+  if [[ ! -f "${ARM_DIR}/epoch_${EP_MAX}.pth" ]]; then
     RESUME_FLAG=()
     if [[ -f "${ARM_DIR}/last_checkpoint" ]]; then
       RESUME_FLAG=(--resume)
@@ -193,12 +175,8 @@ for item in "${TASKS[@]}"; do
 
   while IFS=$'\t' read -r CK_TAG CK_PATH; do
     [[ -z "${CK_TAG}" || -z "${CK_PATH}" ]] && continue
-    PF_VAL=()
-    PF_TEST=()
-    if [[ "${CK_TAG}" == "ep80" || "${CK_TAG}" == "ep100" || "${CK_TAG}" == "best" ]]; then
-      PF_VAL=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_val_per_frame.csv")
-      PF_TEST=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_test_per_frame.csv")
-    fi
+    PF_VAL=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_val_per_frame.csv")
+    PF_TEST=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_test_per_frame.csv")
 
     OUT_VAL="${WORK_ROOT}/eval_json/${ARM}_${CK_TAG}_val.json"
     if [[ ! -f "${OUT_VAL}" ]]; then
@@ -212,8 +190,8 @@ for item in "${TASKS[@]}"; do
         --split test --seed "${SEED}" --out "${OUT_TEST}" "${PF_TEST[@]}"
     fi
 
-    if [[ "${CK_TAG}" == "best" ]]; then
-      OUT_SYN="${WORK_ROOT}/probes/synthetic_${ARM}_best.json"
+    if [[ "${CK_TAG}" == "best_ours_val" || "${CK_TAG}" == "best_test_oracle" ]]; then
+      OUT_SYN="${WORK_ROOT}/probes/synthetic_${ARM}_${CK_TAG}.json"
       if [[ ! -f "${OUT_SYN}" ]]; then
         "${PYTHON_BIN}" -B scripts/probe_frontend_3dgs.py synthetic-probe \
           --config "${CFG}" --checkpoint "${CK_PATH}" --seed "${SEED}" --out "${OUT_SYN}"
@@ -229,13 +207,12 @@ for item in "${TASKS[@]}"; do
 
   date '+%F %T' > "${ARM_DIR}/.eval_done"
   rm -rf "${ARM_DIR}/.claim_lock" 2>/dev/null || true
-  try_finalize_exp "${CAT}" "${EXP}"
+  try_finalize_fp_cat "${CAT}" "${EP_MAX}"
 done
 
-for FINAL_CAT in van ped; do
-  for FINAL_EXP in expB_unif expC_maug expD_unif_maug; do
-    try_finalize_exp "${FINAL_CAT}" "${FINAL_EXP}"
-  done
-done
-update_sampler_2x2_summary
-echo "[FE-Worker] GPU ${GPU_SLOT} finished all Sampler 2x2 Ablation tasks at $(date '+%F %T')."
+try_finalize_fp_cat "cyc" "400"
+try_finalize_fp_cat "van" "400"
+try_finalize_fp_cat "ped" "400"
+try_finalize_fp_cat "car" "200"
+update_fullpower_summary
+echo "[FE-Worker] GPU ${GPU_SLOT} finished all Full-Power Aligned 4-Cat tasks at $(date '+%F %T')."

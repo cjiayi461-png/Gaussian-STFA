@@ -1,8 +1,8 @@
 # Gaussian-STFA Project State
 
-- **Updated**: 2026-12-30 01:12 (UTC+8)
+- **Updated**: 2026-12-30 23:25 (UTC+8)
 - **Repo**: `https://github.com/cjiayi461-png/Gaussian-STFA` (`main`, SSH `git@github.com:cjiayi461-png/Gaussian-STFA.git`)
-- **Current Strategic Focus**: **Front-End `GaussianVoxelNet` 3D Gaussian Feature Aggregation** (`+2,832` params) — 4-category Experiment A complete (`Arm 3` #1 on all protocols); now running **2×2 Sampler Ablation (`B/C/D` × 4 arms on `Van` & `Pedestrian`, 24 runs)** to test paper uniform ref-box jitter `U(-0.3m,0.3m)/U(-6°,6°)` + current-frame motion aug `N(0,(0.3,0.2,0.1))` without sparse-sample filtering.
+- **Current Strategic Focus**: **Full-Power Official-Aligned 4-Category Run (`Cyclist / Van / Pedestrian` 400ep + `Car` 200ep, `Arm 0` vs `Arm 3` = 8 runs)** under exact original SiamMo `TrainSampler` (`U(-0.3,0.3)^3 / U(-6°,6°)`, `N(0,(0.3,0.2,0.1))` motion aug, `target_thr` & `search_thr` online resampling, frame-0 self-pair, constant `lr=1e-4` for 75% epochs + gentle cosine tail) with dual explicitly-separated best checkpoints (`best_ours_val` vs `best_test_oracle`).
 
 ## 1. Environments & Active Tasks
 - `[Windows]` Local workspace: `D:\code\Gaussian-STFA` (code, unit tests, analysis; Drive sync at `E:\我的云端硬盘\Gaussian-STFA\frontend_3dgs_20261228\` & `E:\我的云端硬盘\Gaussian-STFA-Weights\`).
@@ -10,7 +10,7 @@
 - `[Lab Server: ubuntu-C246-WU4]` `2 × RTX 2080 Ti`, isolated under `/2TB/cjy/`:
   - Env: `/2TB/cjy/envs/stfa_cjy` (`LD_LIBRARY_PATH` must be empty), Dataset: `/2TB/cjy/kitti_link`.
   - Launchers: `r0.sh` (GPU 0), `r1.sh` (GPU 1), `w.sh` (`watch_up.py` -> ModelScope -> GitHub Actions -> Drive), `s.sh` (4-category status), `e100.sh` (`ep100` + `val-3anchor` backfill).
-  - **Next Queue (`r0.sh` + `r1.sh`)**: 24-task Sampler 2×2 Ablation (`Van` B/C/D × 4 arms then `Ped` B/C/D × 4 arms) isolated under `work_dirs/sampler_ablation/`, auto-generating `Sampler_Ablation_2x2_Report.{md,csv}`.
+  - **Next Queue (`r0.sh` + `r1.sh`)**: 8-task Full-Power Aligned 4-Category Queue (`cyc:400` -> `van:400` -> `ped:400` -> `car:200`, `Arm 0` vs `Arm 3`) isolated under `work_dirs/fullpower_aligned/`, retaining only `100/200/300/400` (`100/200` on Car) + `best_ours_val` + `best_test_oracle`, auto-generating `FullPower_4Cat_Aligned_Summary.{md,csv}`.
 
 ## 2. Completed Experimental Milestones & Verdicts
 1. **Stage 1 (40ep) & Ep125 Continuation (`reports/Gaussian_STFA_Ep125_Report.md`)**:
@@ -48,4 +48,4 @@
      - `Fixed Ep100`: `61.75/79.63 -> 61.51/79.00 -> 61.94/79.98 -> 64.39/82.94` (**`+2.64 / +3.31 pp`**)
 
 ## 4. Next Immediate Actions
-1. Run `git -c http.version=HTTP/1.1 pull && bash r0.sh && bash r1.sh` on `ubuntu-C246-WU4` (`/2TB/cjy/Gaussian-STFA-FE`) to launch the 24-run `Van` + `Pedestrian` B/C/D sampler ablation (~13h dual-GPU).
+1. Run `git pull && bash r0.sh && bash r1.sh` on `ubuntu-C246-WU4` (`/2TB/cjy/Gaussian-STFA-FE`) to launch the 8-run Full-Power Aligned 4-Category comparison (`Cyc/Van/Ped 400ep + Car 200ep`, `Arm 0 vs Arm 3`).

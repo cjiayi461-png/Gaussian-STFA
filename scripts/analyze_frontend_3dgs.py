@@ -24,7 +24,18 @@ ARM_COLORS = {
     'arm2_ctrl_b0_trilinear': '#1f77b4',
     'arm3_method_b_3dgs': '#d62728',
 }
-CKPT_ORDER = ('ep40', 'ep60', 'ep80', 'ep100', 'best')
+CKPT_ORDER = (
+    'ep40',
+    'ep60',
+    'ep80',
+    'ep100',
+    'ep200',
+    'ep300',
+    'ep400',
+    'best',
+    'best_ours_val',
+    'best_test_oracle',
+)
 
 
 def _trapz(y, x):

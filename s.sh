@@ -18,27 +18,27 @@ df -h / /2TB 2>/dev/null | head -n 4
 mount | grep ' on / ' 2>/dev/null || true
 
 echo ""
-echo "================ 3. Sampler 2x2 Queue (Van & Ped: B/C/D) ==========="
+echo "================ 3. Full-Power Aligned Queue (Cyc/Van/Ped 400ep + Car 200ep) ==========="
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_BASE="${REPO_ROOT}/work_dirs"
 [[ "${REPO_ROOT}" == /2TB/cjy/* ]] || WORK_BASE="/2TB/cjy/work_dirs/Gaussian-STFA-FE"
-for CAT in van ped; do
-  for EXP in expB_unif expC_maug expD_unif_maug; do
-    WR="${WORK_BASE}/sampler_ablation/fe3dgs_${CAT}_${EXP}_100ep"
-    for ARM in arm0_hard_mean arm1_ctrl_a_geom arm2_ctrl_b0_trilinear arm3_method_b_3dgs; do
-      STATUS="pending"
-      AD="${WR}/${ARM}"
-      if [[ -f "${AD}/.eval_done" ]]; then
-        STATUS="DONE ($(cat "${AD}/.eval_done"))"
-      elif [[ -d "${AD}/.claim_lock" ]]; then
-        STATUS="RUNNING ($(tr '\n' ' ' < "${AD}/.claim_lock/gpu" 2>/dev/null || true) PID=$(tr '\n' ' ' < "${AD}/.claim_lock/pid" 2>/dev/null || true))"
-      elif [[ -f "${AD}/epoch_100.pth" ]]; then
-        STATUS="TRAIN_DONE (pending eval/probe)"
-      elif [[ -f "${AD}/last_checkpoint" ]]; then
-        STATUS="PARTIAL ($(basename "$(cat "${AD}/last_checkpoint")"))"
-      fi
-      printf "  [%-3s/%-14s] %-24s : %s\n" "${CAT}" "${EXP}" "${ARM}" "${STATUS}"
-    done
+for SPEC in "cyc:400" "van:400" "ped:400" "car:200"; do
+  CAT="${SPEC%%:*}"
+  EP_MAX="${SPEC#*:}"
+  WR="${WORK_BASE}/fullpower_aligned/fe3dgs_${CAT}_fp${EP_MAX}ep"
+  for ARM in arm0_hard_mean arm3_method_b_3dgs; do
+    STATUS="pending"
+    AD="${WR}/${ARM}"
+    if [[ -f "${AD}/.eval_done" ]]; then
+      STATUS="DONE ($(cat "${AD}/.eval_done"))"
+    elif [[ -d "${AD}/.claim_lock" ]]; then
+      STATUS="RUNNING ($(tr '\n' ' ' < "${AD}/.claim_lock/gpu" 2>/dev/null || true) PID=$(tr '\n' ' ' < "${AD}/.claim_lock/pid" 2>/dev/null || true))"
+    elif [[ -f "${AD}/epoch_${EP_MAX}.pth" ]]; then
+      STATUS="TRAIN_DONE (pending eval/probe)"
+    elif [[ -f "${AD}/last_checkpoint" ]]; then
+      STATUS="PARTIAL ($(basename "$(cat "${AD}/last_checkpoint")"))"
+    fi
+    printf "  [%-3s/fp%sep] %-24s : %s\n" "${CAT}" "${EP_MAX}" "${ARM}" "${STATUS}"
   done
 done
 

@@ -397,7 +397,17 @@ def _run_checkpoint_synthetic_probe(config_path: str, ckpt_path: str, out_json: 
 
 
 ANCHOR_KEYS = ('a0', 'a25', 'a50')
-TAG_PRIORITY = {'ep80': 0, 'ep100': 1, 'ep60': 2, 'best': 3, 'ep40': 4}
+TAG_PRIORITY = {
+    'ep300': 0,
+    'ep400': 1,
+    'ep200': 2,
+    'ep80': 3,
+    'ep100': 4,
+    'ep60': 5,
+    'best_ours_val': 6,
+    'best': 7,
+    'ep40': 8,
+}
 
 
 def _infer_ckpt_epoch(ckpt_path: str, tag: str = '') -> int:
@@ -417,12 +427,16 @@ def _infer_ckpt_epoch(ckpt_path: str, tag: str = '') -> int:
 
 
 def resolve_dedup_late_candidates(work_dir: str, min_epoch: int = 50):
-    """Resolve <=4 late checkpoints from {ep60, ep80, ep100, best}, deduplicated by actual epoch."""
+    """Resolve <=5 late validation candidates (NEVER including best_test_oracle!), deduplicated by actual epoch."""
     from scripts.eval_3schemes_suite import resolve_checkpoints
 
     raw_cks = resolve_checkpoints(work_dir)
-    # Inspect fixed milestones first so duplicate `best` maps cleanly onto its milestone tag
-    ordered_tags = [t for t in ('ep60', 'ep80', 'ep100', 'best') if t in raw_cks]
+    # Inspect fixed milestones first so duplicate `best` / `best_ours_val` maps cleanly onto its milestone tag
+    ordered_tags = [
+        t
+        for t in ('ep60', 'ep80', 'ep100', 'ep200', 'ep300', 'ep400', 'best_ours_val', 'best')
+        if t in raw_cks
+    ]
     entries = []
     for t in ordered_tags:
         p = raw_cks[t]
@@ -449,7 +463,7 @@ def resolve_dedup_late_candidates(work_dir: str, min_epoch: int = 50):
         if ep > 0:
             by_epoch[ep] = item
         deduped.append(item)
-    return deduped[:4]
+    return deduped[:5]
 
 
 def _pick_minimax_winner(candidates_scores):

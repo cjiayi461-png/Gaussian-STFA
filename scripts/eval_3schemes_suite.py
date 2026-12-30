@@ -6,18 +6,27 @@ import os.path as osp
 
 
 def resolve_checkpoints(work_dir: str):
-    """Return ordered dict of available checkpoints: ep40, ep60, ep80, ep100, best."""
+    """Return ordered dict of available checkpoints: milestones (40..400) + best / dual-best."""
     out = {}
-    for ep in (40, 60, 80):
-        p = osp.join(work_dir, f'milestone_epoch_{ep}.pth')
-        if osp.exists(p):
-            out[f'ep{ep}'] = p
+    for ep in (40, 60, 80, 100, 200, 300, 400):
+        p_ms = osp.join(work_dir, f'milestone_epoch_{ep}.pth')
+        p_ep = osp.join(work_dir, f'epoch_{ep}.pth')
+        if osp.exists(p_ms):
+            out[f'ep{ep}'] = p_ms
+        elif osp.exists(p_ep):
+            out[f'ep{ep}'] = p_ep
 
-    ep100 = osp.join(work_dir, 'epoch_100.pth')
-    if osp.exists(ep100):
-        out['ep100'] = ep100
+    # Dual-best mode (full-power aligned runs): keep Ours-Val and Test-Oracle explicitly separated!
+    ours_hits = sorted(glob.glob(osp.join(work_dir, 'best_ours_val_*_epoch_*.pth')))
+    oracle_hits = sorted(glob.glob(osp.join(work_dir, 'best_test_oracle_*_epoch_*.pth')))
+    if ours_hits or oracle_hits:
+        if ours_hits:
+            out['best_ours_val'] = ours_hits[-1]
+        if oracle_hits:
+            out['best_test_oracle'] = oracle_hits[-1]
+        return out
 
-    # Prefer converged-window (ep>=50) best_success, then full-run best_success, then legacy best_precision
+    # Legacy single-best mode (100ep runs): prefer converged-window best_success, then best_precision
     for pat in (
         'best_converged_success_epoch_*.pth',
         'best_success_epoch_*.pth',

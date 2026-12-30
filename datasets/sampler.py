@@ -37,6 +37,21 @@ def siammo_collate_fn(batch):
     }
 
 
+def _count_points_in_box_fast(pc, box) -> int:
+    """Pure-NumPy oriented 3D box point count (matches nuscenes geometry_utils.points_in_box without nuscenes dep)."""
+    pts = pc.points[:3, :]  # (3, N)
+    if pts.shape[1] == 0:
+        return 0
+    rel = box.rotation_matrix.T @ (pts - box.center[:, None])
+    w, l, h = float(box.wlh[0]), float(box.wlh[1]), float(box.wlh[2])
+    inside = (
+        (np.abs(rel[0, :]) <= 0.5 * l)
+        & (np.abs(rel[1, :]) <= 0.5 * w)
+        & (np.abs(rel[2, :]) <= 0.5 * h)
+    )
+    return int(np.count_nonzero(inside))
+
+
 @DATASETS.register_module()
 class TrainSampler(Dataset):
     """Motion-centric consecutive-frame training sampler compatible with SiamMo configs."""
@@ -50,21 +65,30 @@ class TrainSampler(Dataset):
         self.flip = bool(cfg.get('flip', False))
         self.search_thr = cfg.get('search_thr', 5)
         self.target_thr = cfg.get('target_thr', None)
-        self.ref_jitter_mode = str(cfg.get('ref_jitter_mode', 'gaussian')).lower()
+        self.official_siammo = bool(cfg.get('official_siammo', False))
+        self.enforce_thr = bool(cfg.get('enforce_thr', self.official_siammo))
+        self.include_first_frame = bool(cfg.get('include_first_frame', self.official_siammo))
+        self.max_resample_retries = int(cfg.get('max_resample_retries', 64))
+
+        default_jmode = 'uniform' if self.official_siammo else 'gaussian'
+        self.ref_jitter_mode = str(cfg.get('ref_jitter_mode', default_jmode)).lower()
         if self.ref_jitter_mode not in ('gaussian', 'uniform'):
             raise ValueError(f'Unsupported ref_jitter_mode: {self.ref_jitter_mode}')
         self.box_jitter = cfg.get('box_jitter', (0.3, 0.3, 0.1, 5.0))
-        self.ref_jitter_uniform = cfg.get('ref_jitter_uniform', (0.3, 0.3, 0.1, 6.0))
-        self.motion_aug = bool(cfg.get('motion_aug', False))
+        default_unif = (0.3, 0.3, 0.3, 6.0) if self.official_siammo else (0.3, 0.3, 0.1, 6.0)
+        self.ref_jitter_uniform = cfg.get('ref_jitter_uniform', default_unif)
+        self.motion_aug = bool(cfg.get('motion_aug', self.official_siammo))
         self.motion_aug_sigma = cfg.get('motion_aug_sigma', (0.3, 0.2, 0.1))
-        self.motion_aug_clip_sigma = float(cfg.get('motion_aug_clip_sigma', 3.0))
+        default_clip = 0.0 if self.official_siammo else 3.0  # <=0 means unclipped exact paper Gaussian
+        self.motion_aug_clip_sigma = float(cfg.get('motion_aug_clip_sigma', default_clip))
 
-        # Index all valid consecutive frame pairs (tracklet_id, frame_id) where frame_id >= 1
+        # Index frame pairs: original SiamMo includes frame 0 self-pair (prev=0, this=0); legacy starts at 1
+        start_fid = 0 if self.include_first_frame else 1
         self.pairs = []
         num_tracklets = self.dataset.get_num_tracklets()
         for t_id in range(num_tracklets):
             n_frames = self.dataset.get_num_frames_tracklet(t_id)
-            for f_id in range(1, n_frames):
+            for f_id in range(start_fid, n_frames):
                 self.pairs.append((t_id, f_id))
 
     def __len__(self):
@@ -104,19 +128,24 @@ class TrainSampler(Dataset):
             return ref_bb
         mx, my, mz = self.motion_aug_sigma
         c = self.motion_aug_clip_sigma
-        dx = float(np.clip(np.random.randn() * mx, -c * mx, c * mx))
-        dy = float(np.clip(np.random.randn() * my, -c * my, c * my))
-        dz = float(np.clip(np.random.randn() * mz, -c * mz, c * mz))
+        rx, ry, rz = np.random.randn() * mx, np.random.randn() * my, np.random.randn() * mz
+        if c > 0.0:
+            dx = float(np.clip(rx, -c * mx, c * mx))
+            dy = float(np.clip(ry, -c * my, c * my))
+            dz = float(np.clip(rz, -c * mz, c * mz))
+        else:
+            dx, dy, dz = float(rx), float(ry), float(rz)
         return points_utils.getOffsetBB(
             ref_bb, [-dx, -dy, -dz, 0.0], degrees=True, use_z=True, limit_box=False
         )
 
-    def __getitem__(self, index):
+    def _build_single_sample(self, index: int, apply_thr: bool):
         pair_idx = index // self.num_candidates
         cand_id = index % self.num_candidates
         tracklet_id, frame_id = self.pairs[pair_idx]
+        prev_fid = max(frame_id - 1, 0)
 
-        frames = self.dataset.get_frames(tracklet_id, [frame_id - 1, frame_id])
+        frames = self.dataset.get_frames(tracklet_id, [prev_fid, frame_id])
         prev_frame, this_frame = frames[0], frames[1]
 
         if self.time_flip and np.random.rand() < 0.5:
@@ -127,11 +156,19 @@ class TrainSampler(Dataset):
         prev_bb = prev_frame['3d_bbox']
         this_bb = this_frame['3d_bbox']
 
+        if apply_thr and self.target_thr is not None:
+            if _count_points_in_box_fast(prev_pc, prev_bb) <= int(self.target_thr):
+                return None
+
         ref_bb = self._sample_ref_box(prev_bb, cand_id)
         this_crop_bb = self._sample_motion_aug_box(ref_bb, cand_id)
 
         prev_crop = points_utils.crop_pc_in_range(prev_pc, ref_bb, self.point_cloud_range)
         this_crop = points_utils.crop_pc_in_range(this_pc, this_crop_bb, self.point_cloud_range)
+
+        if apply_thr and self.search_thr is not None:
+            if this_crop.nbr_points() <= int(self.search_thr):
+                return None
 
         prev_pts = prev_crop.points.T.astype(np.float32)
         this_pts = this_crop.points.T.astype(np.float32)
@@ -149,7 +186,7 @@ class TrainSampler(Dataset):
         if this_pts.shape[0] < 1:
             this_pts = np.zeros((1, 3), dtype=np.float32)
 
-        wlh = np.asarray(prev_bb.wlh, dtype=np.float32)
+        wlh = np.asarray(this_bb.wlh, dtype=np.float32)
 
         return {
             'inputs': {
@@ -161,6 +198,18 @@ class TrainSampler(Dataset):
                 'box_label': torch.from_numpy(label),
             },
         }
+
+    def __getitem__(self, index):
+        if not self.enforce_thr:
+            return self._build_single_sample(index, apply_thr=False)
+        cur_idx = index
+        total = len(self)
+        for _ in range(self.max_resample_retries):
+            sample = self._build_single_sample(cur_idx, apply_thr=True)
+            if sample is not None:
+                return sample
+            cur_idx = int(torch.randint(0, total, size=(1,)).item())
+        return self._build_single_sample(cur_idx, apply_thr=False)
 
 
 @DATASETS.register_module()
