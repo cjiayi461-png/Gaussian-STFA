@@ -269,7 +269,17 @@ class PointToStride2Aggregator(nn.Module):
 
         if self.agg_mode == 'method_b_3dgs':
             # Closed-form batched symmetric 3x3 eigendecomposition on V_fine unique voxels
-            evals, evecs = torch.linalg.eigh(cov_reg_v)  # evals ascending: lam_1 <= lam_2 <= lam_3
+            # Chunked at <=16384 to stay strictly below cuSOLVER's 32768 batched-syev limit on dense batches
+            if v_num <= 16384:
+                evals, evecs = torch.linalg.eigh(cov_reg_v)
+            else:
+                eval_chunks, evec_chunks = [], []
+                for c_cov in cov_reg_v.split(16384, dim=0):
+                    w_c, v_c = torch.linalg.eigh(c_cov)
+                    eval_chunks.append(w_c)
+                    evec_chunks.append(v_c)
+                evals = torch.cat(eval_chunks, dim=0)
+                evecs = torch.cat(evec_chunks, dim=0)
             evals = evals.clamp(min=1e-5)
             raw_sig = (self.sigma_scale_alpha * torch.sqrt(evals)).clamp(
                 self.sigma_min_cells, self.sigma_max_cells
