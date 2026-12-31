@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Background single-GPU worker invoked via `setsid` from `rv0.sh` (GPU 0) or `rv1.sh` (GPU 1).
-# Runs ONLY the isolated Van Specialist Fix (`van_fix400`: Arm 0 vs Arm 3, 400ep) in
-# `work_dirs/van_fix400/fe3dgs_van_fix400ep/` without touching `work_dirs/fullpower_aligned/`.
+# rv0/rv1 default to Van. rp0/rp1 explicitly request the isolated Ped queue.
 set -euo pipefail
 
 GPU_SLOT="${1:?Missing GPU slot}"
+FIX_CAT="${2:-van}"
+case "${FIX_CAT}" in
+  ped) export SIAMMO_BATCH_SIZE=128 ;;
+  van) ;;
+  *) echo "Unknown Fix400 category: ${FIX_CAT}" >&2; exit 2 ;;
+esac
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 export PYTHONPATH="$(pwd):${PYTHONPATH:-}"
@@ -49,8 +53,8 @@ ulimit -Sn 65536 2>/dev/null || true
 SEED=42
 
 echo "=================================================================="
-echo "[VanFix-Worker] Started Van Fix400 Queue at $(date '+%F %T') | PID=$$ | GPU=${GPU_SLOT}"
-echo "[VanFix-Worker] LD=[${LD_LIBRARY_PATH:-}] TMPDIR=${TMPDIR} PYTHON=${PYTHON_BIN} KITTI_DATA_DIR=${KITTI_DATA_DIR}"
+echo "[${FIX_CAT}Fix-Worker] Started ${FIX_CAT} Fix400 Queue at $(date '+%F %T') | PID=$$ | GPU=${GPU_SLOT}"
+echo "[${FIX_CAT}Fix-Worker] LD=[${LD_LIBRARY_PATH:-}] TMPDIR=${TMPDIR} PYTHON=${PYTHON_BIN} KITTI_DATA_DIR=${KITTI_DATA_DIR}"
 echo "=================================================================="
 
 "${PYTHON_BIN}" -B -c "import torch; assert torch.cuda.is_available(); x=torch.randn(1000,1000,device='cuda').sum().item(); print(f'[CUDA Pre-check OK] torch={torch.__version__} sum={x:.2f}')"
@@ -58,8 +62,8 @@ echo "=================================================================="
 "${PYTHON_BIN}" -B tests/test_frontend_3dgs.py
 
 TASKS=(
-  "van:400:arm0_hard_mean:configs/frontend_3dgs/van_fix400/kitti_van_fix400_arm0_hard_mean.py"
-  "van:400:arm3_method_b_3dgs:configs/frontend_3dgs/van_fix400/kitti_van_fix400_arm3_method_b_3dgs.py"
+  "${FIX_CAT}:400:arm0_hard_mean:configs/frontend_3dgs/${FIX_CAT}_fix400/kitti_${FIX_CAT}_fix400_arm0_hard_mean.py"
+  "${FIX_CAT}:400:arm3_method_b_3dgs:configs/frontend_3dgs/${FIX_CAT}_fix400/kitti_${FIX_CAT}_fix400_arm3_method_b_3dgs.py"
 )
 
 claim_arm() {
@@ -93,9 +97,13 @@ resolve_work_base() {
 }
 
 WORK_BASE="$(resolve_work_base)"
-WORK_ROOT="${WORK_BASE}/van_fix400/fe3dgs_van_fix400ep"
+WORK_ROOT="${WORK_BASE}/${FIX_CAT}_fix400/fe3dgs_${FIX_CAT}_fix400ep"
 
 update_fullpower_summary() {
+  if [[ "${FIX_CAT}" == ped ]]; then
+    "${PYTHON_BIN}" -B scripts/compare_ped_fix400.py --work-base "${WORK_BASE}"
+    return
+  fi
   mkdir -p "${WORK_BASE}/fullpower_aligned"
   local SUM_LOCK="${WORK_BASE}/fullpower_aligned/.sum_fp_lock"
   if claim_arm "${SUM_LOCK}"; then
@@ -104,14 +112,14 @@ update_fullpower_summary() {
   fi
 }
 
-try_finalize_van_fix() {
+try_finalize_fix() {
   for A in arm0_hard_mean arm3_method_b_3dgs; do
     [[ -f "${WORK_ROOT}/${A}/.eval_done" ]] || return 0
   done
 
   local ANA_LOCK="${WORK_ROOT}/.analysis_lock"
   if mkdir "${ANA_LOCK}" 2>/dev/null; then
-    echo "[VanFix-Worker] Both F0 & F3 of [van fix400ep] complete! Running 7-DoF box-decompose & report..."
+    echo "[${FIX_CAT}Fix-Worker] Both F0 & F3 of [${FIX_CAT} fix400ep] complete! Running 7-DoF box-decompose & report..."
     for BTAG in best_ours_val best_test_oracle "ep400"; do
       local CAND_CSV="${WORK_ROOT}/per_frame/arm3_method_b_3dgs_${BTAG}_test_per_frame.csv"
       local BASE0_CSV="${WORK_ROOT}/per_frame/arm0_hard_mean_${BTAG}_test_per_frame.csv"
@@ -123,7 +131,7 @@ try_finalize_van_fix() {
       fi
     done
     "${PYTHON_BIN}" -B scripts/analyze_frontend_3dgs.py --work-root "${WORK_ROOT}"
-    echo "[VanFix-Worker] [van fix400ep] Report ready: ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md"
+    echo "[${FIX_CAT}Fix-Worker] [${FIX_CAT} fix400ep] Report ready: ${WORK_ROOT}/analysis/Frontend_3DGS_4Arm_Report.md"
   fi
   update_fullpower_summary
 }
@@ -138,11 +146,11 @@ for item in "${TASKS[@]}"; do
   fi
 
   if ! claim_arm "${ARM_DIR}/.claim_lock"; then
-    echo "[VanFix-Worker] [van/fix400ep/${ARM}] already claimed by peer GPU, moving to next task..."
+    echo "[${FIX_CAT}Fix-Worker] [${FIX_CAT}/fix400ep/${ARM}] already claimed by peer GPU, moving to next task..."
     continue
   fi
 
-  echo "[VanFix-Worker] >>> Claimed [van/fix400ep/${ARM}] on GPU ${GPU_SLOT} at $(date '+%F %T')"
+  echo "[${FIX_CAT}Fix-Worker] >>> Claimed [${FIX_CAT}/fix400ep/${ARM}] on GPU ${GPU_SLOT} at $(date '+%F %T')"
   if [[ ! -f "${ARM_DIR}/epoch_${EP_MAX}.pth" ]]; then
     RESUME_FLAG=()
     if [[ -f "${ARM_DIR}/last_checkpoint" ]]; then
@@ -154,6 +162,8 @@ for item in "${TASKS[@]}"; do
       "${RESUME_FLAG[@]}"
   fi
 
+  CK_LIST="$("${PYTHON_BIN}" -B scripts/eval_3schemes_suite.py --mode resolve-ckpts --work-dir "${ARM_DIR}")"
+  [[ -n "${CK_LIST}" ]] || { echo "Missing checkpoints for ${ARM}"; exit 1; }
   while IFS=$'\t' read -r CK_TAG CK_PATH; do
     [[ -z "${CK_TAG}" || -z "${CK_PATH}" ]] && continue
     PF_VAL=(--save-per-frame "${WORK_ROOT}/per_frame/${ARM}_${CK_TAG}_val_per_frame.csv")
@@ -178,7 +188,7 @@ for item in "${TASKS[@]}"; do
           --config "${CFG}" --checkpoint "${CK_PATH}" --seed "${SEED}" --out "${OUT_SYN}"
       fi
     fi
-  done < <("${PYTHON_BIN}" -B scripts/eval_3schemes_suite.py --mode resolve-ckpts --work-dir "${ARM_DIR}")
+  done <<< "${CK_LIST}"
 
   OUT_V3A="${WORK_ROOT}/probes/val_3anchor_selection_${ARM}.json"
   if [[ ! -f "${OUT_V3A}" ]]; then
@@ -188,9 +198,9 @@ for item in "${TASKS[@]}"; do
 
   date '+%F %T' > "${ARM_DIR}/.eval_done"
   rm -rf "${ARM_DIR}/.claim_lock" 2>/dev/null || true
-  try_finalize_van_fix
+  try_finalize_fix
 done
 
-try_finalize_van_fix
+try_finalize_fix
 update_fullpower_summary
-echo "[VanFix-Worker] GPU ${GPU_SLOT} finished Van Fix400 tasks at $(date '+%F %T')."
+echo "[${FIX_CAT}Fix-Worker] GPU ${GPU_SLOT} finished ${FIX_CAT} Fix400 tasks at $(date '+%F %T')."
