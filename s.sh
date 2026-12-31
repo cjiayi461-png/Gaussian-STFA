@@ -11,7 +11,7 @@ fi
 
 echo ""
 echo "================ 2. Live Processes ==============="
-ps -eo pid,ppid,etime,cmd | grep -E "(_fe_gpu_worker\.sh|run_lab_3schemes|train\.py|eval_ablation\.py|probe_frontend_3dgs\.py|watch_up\.py)" | grep -v "grep -E" || echo "(no active training or watch_up processes)"
+ps -eo pid,ppid,etime,cmd | grep -E "(_fe_gpu_worker\.sh|_van_fix_worker\.sh|run_lab_3schemes|train\.py|eval_ablation\.py|probe_frontend_3dgs\.py|watch_up\.py)" | grep -v "grep -E" || echo "(no active training or watch_up processes)"
 echo ""
 echo "================ 2b. Disk & Mount Health ========="
 df -h / /2TB 2>/dev/null | head -n 4
@@ -43,8 +43,26 @@ for SPEC in "cyc:400" "van:400" "ped:400" "car:200"; do
 done
 
 echo ""
+echo "================ 3b. Van Specialist Fix Queue (van_fix400: rv0.sh / rv1.sh) ==========="
+VFIX_WR="${WORK_BASE}/van_fix400/fe3dgs_van_fix400ep"
+for ARM in arm0_hard_mean arm3_method_b_3dgs; do
+  STATUS="pending"
+  AD="${VFIX_WR}/${ARM}"
+  if [[ -f "${AD}/.eval_done" ]]; then
+    STATUS="DONE ($(cat "${AD}/.eval_done"))"
+  elif [[ -d "${AD}/.claim_lock" ]]; then
+    STATUS="RUNNING ($(tr '\n' ' ' < "${AD}/.claim_lock/gpu" 2>/dev/null || true) PID=$(tr '\n' ' ' < "${AD}/.claim_lock/pid" 2>/dev/null || true))"
+  elif [[ -f "${AD}/epoch_400.pth" ]]; then
+    STATUS="TRAIN_DONE (pending eval/probe)"
+  elif [[ -f "${AD}/last_checkpoint" ]]; then
+    STATUS="PARTIAL ($(basename "$(cat "${AD}/last_checkpoint")"))"
+  fi
+  printf "  [van/fix400] %-24s : %s\n" "${ARM}" "${STATUS}"
+done
+
+echo ""
 echo "================ 4. Latest Log Tails ============="
-for LF in $(ls -1t /2TB/cjy/logs/Gaussian-STFA/fe3dgs_gpu*.log 2>/dev/null | head -n 2); do
+for LF in $(ls -1t /2TB/cjy/logs/Gaussian-STFA/fe3dgs_gpu*.log /2TB/cjy/logs/Gaussian-STFA/vanfix_gpu*.log 2>/dev/null | head -n 3); do
   echo "--- ${LF} ---"
   tail -n 8 "${LF}"
 done

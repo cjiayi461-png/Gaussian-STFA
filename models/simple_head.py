@@ -7,7 +7,7 @@ from mmengine.registry import MODELS
 @MODELS.register_module()
 class SimpleHead(nn.Module):
 
-    def __init__(self):
+    def __init__(self, fix_yaw_scale: bool = False):
         super().__init__()
         self.regression_head = nn.Sequential(
             nn.Linear(512, 256, bias=False),
@@ -18,7 +18,7 @@ class SimpleHead(nn.Module):
             nn.ReLU(True),
             nn.Linear(128, 8)
         )
-        self.criterion = RLELoss()
+        self.criterion = RLELoss(fix_yaw_scale=fix_yaw_scale)
 
 
     def forward(self, feats, wlh=None):

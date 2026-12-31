@@ -687,6 +687,103 @@ def test_fullpower_aligned_configs_dual_best_and_summary():
     print('[PASS] All 8 Full-Power 400ep/200ep configs, dual best hooks (zero leakage), & summary verified')
 
 
+def test_van_fix400_configs_rle_yaw_scale_and_3elem_motion_aug():
+    """Verify Van fix400 configs (FP32 BS=256, flip+time_flip, fix_yaw_scale=True), RLE yaw column scaling, & summary."""
+    from mmengine.config import Config
+
+    # 1. Verify RLELoss(fix_yaw_scale=True) scales yaw column ([:, 3] * 0.1) across all batch items
+    torch.manual_seed(7)
+    rle_legacy = _rle_mod.RLELoss(fix_yaw_scale=False)
+    rle_fixed = _rle_mod.RLELoss(fix_yaw_scale=True)
+    rle_fixed.load_state_dict(rle_legacy.state_dict())
+
+    pred = torch.zeros(8, 4, requires_grad=True)
+    sigma = torch.zeros(8, 4)
+    target = torch.zeros(8, 4)
+    target[0, 3] = 5.0  # batch item 0 yaw error = 5 deg (legacy missed row 0, fixed scales row 0 by 0.1!)
+    loss_leg = rle_legacy(pred, sigma, target)
+    g_leg = torch.autograd.grad(loss_leg, pred)[0]
+
+    pred2 = torch.zeros(8, 4, requires_grad=True)
+    loss_fix = rle_fixed(pred2, sigma, target)
+    g_fix = torch.autograd.grad(loss_fix, pred2)[0]
+    assert abs(float(g_fix[0, 3])) < abs(float(g_leg[0, 3])) * 0.25, (
+        f'Expected yaw grad on row 0 to be scaled down by ~0.1x, got fixed={g_fix[0, 3]} vs legacy={g_leg[0, 3]}'
+    )
+
+    # 2. Verify sampler.py AST & 3-element getOffsetBB dispatch (`official_siammo=True` -> dz=0)
+    sampler_src = open(os.path.join(REPO_ROOT, 'datasets', 'sampler.py'), 'r', encoding='utf-8').read()
+    ast.parse(sampler_src, filename='datasets/sampler.py')
+    assert '[dx, dy, dz]' in sampler_src and 'self.official_siammo' in sampler_src
+    try:
+        import pyquaternion  # noqa: F401
+        from datasets import points_utils
+        from datasets.data_classes import Box
+
+        bb = Box([10.0, -2.0, 0.45], [1.9, 4.8, 1.8], points_utils.Quaternion(axis=[0, 0, 1], degrees=15.0))
+        bb_3 = points_utils.getOffsetBB(bb, [0.25, -0.15, 0.12], degrees=True, use_z=True, limit_box=False)
+        assert abs(float(bb_3.center[2]) - 0.45) < 1e-7, f'3-elem getOffsetBB must keep z unchanged: {bb_3.center}'
+    except ImportError:
+        if 'datasets' not in sys.modules:
+            sys.modules['datasets'] = types.ModuleType('datasets')
+
+    # 3. Verify both van_fix400 configs via Config.fromfile & MMEngine OptimWrapper build
+    vf_dir = os.path.join(REPO_ROOT, 'configs', 'frontend_3dgs', 'van_fix400')
+    vf_files = sorted(f for f in os.listdir(vf_dir) if f.endswith('.py'))
+    assert vf_files == [
+        'kitti_van_fix400_arm0_hard_mean.py',
+        'kitti_van_fix400_arm3_method_b_3dgs.py',
+    ], f'Unexpected van_fix400 files: {vf_files}'
+    for fn in vf_files:
+        cfg = Config.fromfile(os.path.join(vf_dir, fn))
+        assert cfg.category_name == 'Van' and cfg.epoch_num == 400
+        assert cfg.optim_wrapper['type'] == 'OptimWrapper', f'{fn}: must use pure FP32 OptimWrapper'
+        assert cfg.optim_wrapper['accumulative_counts'] == 2, f'{fn}: must accumulate 2x128 = BS 256'
+        assert 'loss_scale' not in cfg.optim_wrapper
+        assert cfg.model['head']['fix_yaw_scale'] is True
+        td_cfg = cfg.train_dataloader['dataset']['cfg']
+        assert td_cfg['official_siammo'] is True and td_cfg['flip'] is True and td_cfg['time_flip'] is True
+        assert tuple(cfg.milestone_epochs) == (100, 200, 300)
+        assert cfg.converged_best['filename_prefix'] == 'best_ours_val'
+        assert cfg.test_oracle_best['filename_prefix'] == 'best_test_oracle'
+
+        try:
+            from mmengine.optim import build_optim_wrapper
+
+            dummy_head = SimpleHead(fix_yaw_scale=True)
+            ow = build_optim_wrapper(dummy_head, cfg.optim_wrapper)
+            assert ow._accumulative_counts == 2 and ow.__class__.__name__ == 'OptimWrapper'
+        except ImportError:
+            pass
+
+    # 4. Verify FullPower summary renders Van Specialist Fix Comparison & Van_Fix400_Comparison.csv
+    with tempfile.TemporaryDirectory() as tmp:
+        wb = os.path.join(tmp, 'work_dirs')
+        for root_sub, bonus_s in (
+            (os.path.join('fullpower_aligned', 'fe3dgs_van_fp400ep'), 0.0),
+            (os.path.join('van_fix400', 'fe3dgs_van_fix400ep'), 7.0),
+        ):
+            wr = os.path.join(wb, root_sub)
+            os.makedirs(os.path.join(wr, 'eval_json'), exist_ok=True)
+            for arm_idx, arm in enumerate(('arm0_hard_mean', 'arm3_method_b_3dgs')):
+                ad = os.path.join(wr, arm)
+                os.makedirs(ad, exist_ok=True)
+                with open(os.path.join(ad, 'best_test_oracle_success_epoch_320.pth'), 'wb') as f:
+                    f.write(b'ck')
+                with open(os.path.join(wr, 'eval_json', f'{arm}_best_test_oracle_test.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'runs': {'none': {'closed_loop_all': {
+                        'success': 60.0 + bonus_s + arm_idx * 1.5,
+                        'precision': 72.0 + bonus_s + arm_idx * 1.5,
+                        'p95_err': 0.9,
+                        'lost_gt2m_frames': 15,
+                    }}}}, f)
+        res = _sumfp_mod.summarize_fullpower(wb)
+        assert res['van_fix_csv'] and os.path.exists(res['van_fix_csv'])
+        md_txt = open(res['summary_md'], encoding='utf-8').read()
+        assert 'Van Specialist Fix Comparison' in md_txt
+    print('[PASS] Van fix400 configs (FP32 BS=256 + Flip/TimeFlip + fix_yaw_scale + 3D getOffsetBB) & summary verified')
+
+
 if __name__ == '__main__':
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f'Running Front-End 3DGS 4-Arm unit tests on {dev} (PyTorch {torch.__version__})')
@@ -700,4 +797,5 @@ if __name__ == '__main__':
     test_frontend_configs_syntax_and_no_test_leakage()
     test_sampler_ablation_configs_and_2x2_summary()
     test_fullpower_aligned_configs_dual_best_and_summary()
+    test_van_fix400_configs_rle_yaw_scale_and_3elem_motion_aug()
     print('\nAll Front-End 3DGS 4-Arm unit tests passed!')

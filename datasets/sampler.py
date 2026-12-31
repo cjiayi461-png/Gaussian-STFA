@@ -118,11 +118,13 @@ class TrainSampler(Dataset):
         )
 
     def _sample_motion_aug_box(self, ref_bb, cand_id):
-        """Apply paper current-frame motion aug N(0, (0.3, 0.2, 0.1)) via inverse-shifted crop box.
+        """Apply current-frame motion augmentation around `ref_bb`.
 
-        Cropping frame t with `ref_bb` shifted by `-delta` shifts both frame-t points and target
-        box center by `+delta` in `ref_bb` local coordinates while keeping target points rigidly
-        aligned inside the augmented GT box with zero cut-paste seams.
+        - When `official_siammo=True`: matches original `_BEVTrack_original/datasets/sampler.py` lines 48-53
+          bit-for-bit by passing a 3-element offset `[dx, dy, dyaw_deg]` (`N(0, (0.3, 0.2, 0.1))`) to
+          `getOffsetBB`, where `len(offset) == 3` sets `use_z=False` (`dz = 0`, zero vertical jitter!)
+          and applies `offset[2]` as small yaw rotation in degrees.
+        - When `official_siammo=False` (legacy sampler_ablation C/D): preserves 4-element inverse shift.
         """
         if not self.motion_aug or cand_id == 0:
             return ref_bb
@@ -135,6 +137,11 @@ class TrainSampler(Dataset):
             dz = float(np.clip(rz, -c * mz, c * mz))
         else:
             dx, dy, dz = float(rx), float(ry), float(rz)
+        if self.official_siammo:
+            # 3-element offset -> getOffsetBB forces use_z=False (dz=0) and rotates yaw by dz degrees!
+            return points_utils.getOffsetBB(
+                ref_bb, [dx, dy, dz], degrees=True, use_z=True, limit_box=False
+            )
         return points_utils.getOffsetBB(
             ref_bb, [-dx, -dy, -dz, 0.0], degrees=True, use_z=True, limit_box=False
         )

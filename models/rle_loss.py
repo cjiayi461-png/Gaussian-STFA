@@ -96,12 +96,16 @@ class RLELoss(nn.Module):
             Options: "laplace" or "gaussian"
     """
 
-    def __init__(self,
-                 residual=True,
-                 q_distribution='laplace'):
+    def __init__(
+        self,
+        residual=True,
+        q_distribution='laplace',
+        fix_yaw_scale=False,
+    ):
         super(RLELoss, self).__init__()
         self.residual = residual
         self.q_distribution = q_distribution
+        self.fix_yaw_scale = bool(fix_yaw_scale)
 
         self.flow_model = RealNVP()
 
@@ -120,7 +124,11 @@ class RLELoss(nn.Module):
         sigma = sigma.sigmoid()
 
         error = (pred - target) / (sigma + 1e-9)
-        error[3] = error[3] * 0.1
+        if self.fix_yaw_scale:
+            error = error.clone()
+            error[:, 3] = error[:, 3] * 0.1
+        else:
+            error[3] = error[3] * 0.1
         # (B, 4)
         log_phi = self.flow_model.log_prob(error)
         log_phi = log_phi.reshape(target.shape[0], 1)

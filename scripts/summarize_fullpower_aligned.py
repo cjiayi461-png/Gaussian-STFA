@@ -85,9 +85,7 @@ def _read_eval_tag(work_root: str, arm: str, tag: str, label_override: str = '')
     }
 
 
-def _resolve_fp_entry(work_base: str, cat: str, arm: str, proto: str):
-    ep_max = CAT_DIR_EPOCHS[cat]
-    wroot = osp.join(work_base, 'fullpower_aligned', f'fe3dgs_{cat}_fp{ep_max}ep')
+def _resolve_root_entry(wroot: str, ep_max: int, cat: str, arm: str, proto: str):
     if not osp.isdir(wroot):
         return None
     arm_dir = osp.join(wroot, arm)
@@ -127,6 +125,17 @@ def _resolve_fp_entry(work_base: str, cat: str, arm: str, proto: str):
         return _read_eval_tag(wroot, arm, tag, tag)
 
     return None
+
+
+def _resolve_fp_entry(work_base: str, cat: str, arm: str, proto: str):
+    ep_max = CAT_DIR_EPOCHS[cat]
+    wroot = osp.join(work_base, 'fullpower_aligned', f'fe3dgs_{cat}_fp{ep_max}ep')
+    return _resolve_root_entry(wroot, ep_max, cat, arm, proto)
+
+
+def _resolve_van_fix_entry(work_base: str, arm: str, proto: str):
+    wroot = osp.join(work_base, 'van_fix400', 'fe3dgs_van_fix400ep')
+    return _resolve_root_entry(wroot, 400, 'van', arm, proto)
 
 
 def summarize_fullpower(work_base: str):
@@ -223,16 +232,88 @@ def summarize_fullpower(work_base: str):
         md_lines.append(f'| **Delta (F3 3DGS - F0 Orig)** | {d_cells[0]} | {d_cells[1]} | {d_cells[2]} | {d_cells[3]} | {dw} | {dm} |')
         md_lines.append('')
 
+    # Optional Appendix: Isolated Van Specialist Fix (`van_fix400`) side-by-side comparison & updated 4-Cat Mean
+    vfix_root = osp.join(work_base, 'van_fix400', 'fe3dgs_van_fix400ep')
+    vfix_rows = []
+    if osp.isdir(vfix_root):
+        md_lines += [
+            '## Van Specialist Fix Comparison (`van_fix400`: 3D-`getOffsetBB` + Flip/TimeFlip + FP32 BS=256 + YawScale)',
+            '',
+            '| Protocol | Arm 0 `fp400` -> **`fix400`** | Arm 3 `fp400` -> **`fix400`** | Fix400 Delta (F3 - F0) | 4-Cat Mean w/ `fix400` (F0 -> **F3**) |',
+            '|---|---:|---:|---:|---:|',
+        ]
+        for proto_key, proto_title in PROTOCOLS_FP:
+            old0 = _resolve_fp_entry(work_base, 'van', 'arm0_hard_mean', proto_key)
+            old3 = _resolve_fp_entry(work_base, 'van', 'arm3_method_b_3dgs', proto_key)
+            fix0 = _resolve_van_fix_entry(work_base, 'arm0_hard_mean', proto_key)
+            fix3 = _resolve_van_fix_entry(work_base, 'arm3_method_b_3dgs', proto_key)
+            if fix0 is None and fix3 is None:
+                continue
+
+            def _pair_cell(old_m, fix_m):
+                o_s = f"{old_m['success']:.2f}/{old_m['precision']:.2f}" if old_m else '*(n/a)*'
+                f_s = f"**{fix_m['success']:.2f}/{fix_m['precision']:.2f}** (`{fix_m['source']}`)" if fix_m else '*(pending)*'
+                return f'{o_s} -> {f_s}'
+
+            d_fix = (
+                f"**{fix3['success'] - fix0['success']:+.2f} / {fix3['precision'] - fix0['precision']:+.2f}**"
+                if (fix0 and fix3) else '—'
+            )
+
+            mean_parts = []
+            agg_pair = {}
+            for arm_k, fix_m in (('arm0_hard_mean', fix0), ('arm3_method_b_3dgs', fix3)):
+                cm = {}
+                for c in ('car', 'ped', 'cyc'):
+                    mc = _resolve_fp_entry(work_base, c, arm_k, proto_key)
+                    if mc is not None:
+                        cm[c] = mc
+                if fix_m is not None:
+                    cm['van'] = fix_m
+                agg_c = compute_official_4cat_mean(cm)
+                agg_pair[arm_k] = agg_c
+                if agg_c['weighted_success'] is not None:
+                    tag_n = '' if agg_c['is_complete_4cat'] else f"({agg_c['num_categories']}/4)"
+                    mean_parts.append(f"{agg_c['weighted_success']:.2f}/{agg_c['weighted_precision']:.2f}{tag_n}")
+                else:
+                    mean_parts.append('*(pending)*')
+            mean_cell = f"{mean_parts[0]} -> **{mean_parts[1]}**"
+            md_lines.append(
+                f'| {proto_title} | {_pair_cell(old0, fix0)} | {_pair_cell(old3, fix3)} | {d_fix} | {mean_cell} |'
+            )
+            vfix_rows.append({
+                'protocol': proto_key,
+                'van_fp400_arm0_s': round(old0['success'], 4) if old0 else '',
+                'van_fp400_arm0_p': round(old0['precision'], 4) if old0 else '',
+                'van_fix400_arm0_s': round(fix0['success'], 4) if fix0 else '',
+                'van_fix400_arm0_p': round(fix0['precision'], 4) if fix0 else '',
+                'van_fix400_arm0_ckpt': fix0['source'] if fix0 else 'PENDING',
+                'van_fp400_arm3_s': round(old3['success'], 4) if old3 else '',
+                'van_fp400_arm3_p': round(old3['precision'], 4) if old3 else '',
+                'van_fix400_arm3_s': round(fix3['success'], 4) if fix3 else '',
+                'van_fix400_arm3_p': round(fix3['precision'], 4) if fix3 else '',
+                'van_fix400_arm3_ckpt': fix3['source'] if fix3 else 'PENDING',
+                'mean4cat_with_fix_arm0_s': round(agg_pair['arm0_hard_mean']['weighted_success'], 4) if agg_pair['arm0_hard_mean']['weighted_success'] is not None else '',
+                'mean4cat_with_fix_arm3_s': round(agg_pair['arm3_method_b_3dgs']['weighted_success'], 4) if agg_pair['arm3_method_b_3dgs']['weighted_success'] is not None else '',
+            })
+        md_lines.append('')
+
     out_csv = osp.join(out_dir, 'FullPower_4Cat_Aligned_Summary.csv')
+    out_vfix_csv = osp.join(out_dir, 'Van_Fix400_Comparison.csv')
     out_md = osp.join(out_dir, 'FullPower_4Cat_Aligned_Summary.md')
     if csv_rows:
         with open(out_csv, 'w', newline='', encoding='utf-8') as f:
             w = csv.DictWriter(f, fieldnames=list(csv_rows[0].keys()))
             w.writeheader()
             w.writerows(csv_rows)
+    if vfix_rows:
+        with open(out_vfix_csv, 'w', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, fieldnames=list(vfix_rows[0].keys()))
+            w.writeheader()
+            w.writerows(vfix_rows)
     Path(out_md).write_text('\n'.join(md_lines) + '\n', encoding='utf-8')
     print(f'[FullPower-Summary] Saved {out_md} and {out_csv}')
-    return {'summary_md': out_md, 'summary_csv': out_csv, 'rows': csv_rows}
+    return {'summary_md': out_md, 'summary_csv': out_csv, 'van_fix_csv': out_vfix_csv if vfix_rows else None, 'rows': csv_rows, 'van_fix_rows': vfix_rows}
 
 
 def main():

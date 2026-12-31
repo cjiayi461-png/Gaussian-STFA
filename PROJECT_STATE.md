@@ -1,8 +1,8 @@
 # Gaussian-STFA Project State
 
-- **Updated**: 2026-12-30 23:25 (UTC+8)
+- **Updated**: 2026-12-31 14:40 (UTC+8)
 - **Repo**: `https://github.com/cjiayi461-png/Gaussian-STFA` (`main`, SSH `git@github.com:cjiayi461-png/Gaussian-STFA.git`)
-- **Current Strategic Focus**: **Full-Power Official-Aligned 4-Category Run (`Cyclist / Van / Pedestrian` 400ep + `Car` 200ep, `Arm 0` vs `Arm 3` = 8 runs)** under exact original SiamMo `TrainSampler` (`U(-0.3,0.3)^3 / U(-6°,6°)`, `N(0,(0.3,0.2,0.1))` motion aug, `target_thr` & `search_thr` online resampling, frame-0 self-pair, constant `lr=1e-4` for 75% epochs + gentle cosine tail) with dual explicitly-separated best checkpoints (`best_ours_val` vs `best_test_oracle`).
+- **Current Strategic Focus**: **Full-Power Official-Aligned 4-Category Run (`Cyclist / Van / Pedestrian` 400ep + `Car` 200ep)** + **Isolated `Van` Specialist Fix (`van_fix400`: `rv0.sh` / `rv1.sh`)** fixing 3-element `getOffsetBB` (`dz=0`), Paper Sec 2.2 `flip=True, time_flip=True` on the 38-tracklet `Van` split, Pure FP32 + `accumulative_counts=2` (`BS=256`), and `RLELoss(fix_yaw_scale=True)`.
 
 ## 1. Environments & Active Tasks
 - `[Windows]` Local workspace: `D:\code\Gaussian-STFA` (code, unit tests, analysis; Drive sync at `E:\我的云端硬盘\Gaussian-STFA\frontend_3dgs_20261228\` & `E:\我的云端硬盘\Gaussian-STFA-Weights\`).
@@ -47,5 +47,10 @@
      - `Fixed Ep80`: `62.11/80.99 -> 63.57/81.84 -> 62.13/80.16 -> 64.78/83.72` (**`+2.67 / +2.73 pp`**)
      - `Fixed Ep100`: `61.75/79.63 -> 61.51/79.00 -> 61.94/79.98 -> 64.39/82.94` (**`+2.64 / +3.31 pp`**)
 
-## 4. Next Immediate Actions
-1. Run `git pull && bash r0.sh && bash r1.sh` on `ubuntu-C246-WU4` (`/2TB/cjy/Gaussian-STFA-FE`) to launch the 8-run Full-Power Aligned 4-Category comparison (`Cyc/Van/Ped 400ep + Car 200ep`, `Arm 0 vs Arm 3`).
+## 4. Latest Full-Power Progress & Next Actions (2026-12-31)
+1. **`Cyclist 400ep` (`fe3dgs_cyc_fp400ep`) — COMPLETED**:
+   - `Arm 0 (F0)`: Ep200 **`78.52 / 94.53`** (Paper `78.53 / 94.81`), Test-Oracle `79.14 / 94.48`.
+   - **`Arm 3 (F3 Aniso 3DGS)`**: Ep200 **`78.98 / 94.72`**, Test-Oracle **`79.85 / 94.87`** (surpasses official SiamMo paper!).
+2. **Isolated `Van` Specialist Fix (`configs/frontend_3dgs/van_fix400/`, `rv0.sh` & `rv1.sh`)**:
+   - Fixes `datasets/sampler.py` 3-element `getOffsetBB(ref_bb, [dx, dy, dz])` (`dz=0`, yaw `N(0,0.1°)` when `official_siammo=True`, which upcoming `Pedestrian` & `Car` in `fullpower_aligned` also pick up automatically upon `git pull`), enables Paper Sec 2.2 `flip=True, time_flip=True` on `Van` (38 tracklets), uses pure FP32 `OptimWrapper(accumulative_counts=2)` (`BS=256`, `31 steps/ep`), and `SimpleHead(fix_yaw_scale=True)`.
+   - Writes strictly to `work_dirs/van_fix400/fe3dgs_van_fix400ep/` (`rv0.sh` on GPU 0, `rv1.sh` on GPU 1) and auto-updates `FullPower_4Cat_Aligned_Summary.md` + `Van_Fix400_Comparison.csv`.
