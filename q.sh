@@ -15,6 +15,7 @@ if [[ $# == 0 ]]; then
     echo "Missing lab environment or KITTI link"; exit 1;
   }
   mkdir -p "$logs" "$lab/ms_cache"
+  bash w.sh --stop-old
   exec 9>"$state.lock"
   if ! flock -n 9; then
     echo "Queue already active. See $state"
@@ -56,8 +57,6 @@ for cat in van ped; do
   echo "$(date -Is) waiting for both GPUs before $cat"
   until idle && sleep 30 && idle; do sleep 120; done
   if complete; then echo "$cat completed while waiting"; continue; fi
-  bash w.sh 9>&-
-  until idle; do sleep 120; done
   workers=()
   for slot in 0 1; do
     log="$logs/${cat}fix_gpu${slot}_$(date +%Y%m%d_%H%M%S)_$$.log"

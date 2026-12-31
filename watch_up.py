@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Asynchronous ModelScope uploader daemon (`watch_up.py`).
-
-Scans experiment output & log directories every 600s (10 min), verifies 10-second file-size
-stability before uploading via `/2TB/cjy/u <local_file> <remote_subdir>`, tracks `(size, mtime_ns)`
-state in `/2TB/cjy/ms_cache/gaussian_stfa_upload_state.json`, preserves full directory hierarchy
-under `<repo_name>/<relative_parent>`, and never blocks or crashes training.
-"""
+"""Manual one-pass ModelScope upload. Successful files are recorded for incremental retries."""
 import argparse
 import datetime as dt
 import json
@@ -249,13 +243,6 @@ def run_single_scan(
         remote_subdir = item['remote_subdir']
         if dry_run:
             _log(f'[DRY-RUN] {fpath} ({st1.st_size} B) -> {remote_subdir}')
-            state[item['state_key']] = {
-                'size': st1.st_size,
-                'mtime_ns': st1.st_mtime_ns,
-                'remote_subdir': remote_subdir,
-                'uploaded_at': _now_str(),
-            }
-            save_state(state_path, state)
             uploaded += 1
             continue
 
@@ -291,44 +278,34 @@ def run_single_scan(
             failed += 1
             _log(f'EXCEPTION uploading {fpath} -> {remote_subdir}: {exc!r}')
 
-    _log(f'Cycle summary: uploaded={uploaded}, failed={failed}, skipped_unstable={skipped_unstable}')
+    count_label = 'would_upload' if dry_run else 'uploaded'
+    _log(f'Cycle summary: {count_label}={uploaded}, failed={failed}, skipped_unstable={skipped_unstable}')
     return {'uploaded': uploaded, 'failed': failed, 'skipped_unstable': skipped_unstable}
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Background ModelScope Experiment Sync Daemon')
+    ap = argparse.ArgumentParser(description='One-shot ModelScope upload')
     ap.add_argument('--repo-root', default=osp.dirname(osp.abspath(__file__)))
     ap.add_argument('--uploader', default='/2TB/cjy/u')
     ap.add_argument('--state-file', default='/2TB/cjy/ms_cache/gaussian_stfa_upload_state.json')
-    ap.add_argument('--interval', type=int, default=600, help='Scan interval in seconds (default: 600)')
     ap.add_argument('--stability-sec', type=float, default=10.0, help='Write stability window (default: 10s)')
     ap.add_argument('--extra-root', action='append', default=[])
     ap.add_argument('--once', action='store_true', help='Run one scan cycle and exit')
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args()
 
-    _log(
-        f'Started daemon (PID={os.getpid()}) | interval={args.interval}s | '
-        f'stability={args.stability_sec}s | state={args.state_file}'
+    if not (args.once or args.dry_run):
+        ap.error('Explicit --once required. Use bash w.sh after training.')
+    result = run_single_scan(
+        repo_root=args.repo_root,
+        uploader_bin=args.uploader,
+        state_path=args.state_file,
+        extra_roots=args.extra_root,
+        stability_sec=args.stability_sec,
+        dry_run=args.dry_run,
     )
-
-    while True:
-        try:
-            run_single_scan(
-                repo_root=args.repo_root,
-                uploader_bin=args.uploader,
-                state_path=args.state_file,
-                extra_roots=args.extra_root,
-                stability_sec=args.stability_sec,
-                dry_run=args.dry_run,
-            )
-        except Exception as exc:
-            _log(f'UNHANDLED CYCLE ERROR (continuing next cycle): {exc!r}')
-
-        if args.once:
-            break
-        time.sleep(max(10, args.interval))
+    return int(bool(result['failed'] or result['skipped_unstable']))
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

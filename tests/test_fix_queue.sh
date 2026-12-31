@@ -8,7 +8,7 @@ cd "$tmp"
 mkdir -p envs/stfa_cjy/bin kitti_link scripts
 ln -s /bin/true envs/stfa_cjy/bin/python
 export PATH="$tmp:$PATH"
-echo 'exit 0' > w.sh
+echo '[[ "$1" == --stop-old ]]' > w.sh
 printf '#!/bin/bash\nexit 1\n' > pgrep
 printf '#!/bin/bash\n/bin/sleep 0.05\n' > sleep
 cat > nvidia-smi <<'MOCK'

@@ -24,7 +24,7 @@ if [[ -n "$PIDS" || ! "$USED_MIB" =~ ^[0-9]+$ ]] || (( USED_MIB > 1000 )); then
   exit 1
 fi
 
-bash "${REPO_ROOT}/w.sh"
+bash "${REPO_ROOT}/w.sh" --stop-old
 
 TS="$(date +%Y%m%d_%H%M%S)"
 LOG_FILE="/2TB/cjy/logs/Gaussian-STFA/pedfix_gpu${slot}_${TS}.log"

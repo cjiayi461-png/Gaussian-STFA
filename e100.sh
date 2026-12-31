@@ -39,7 +39,7 @@ unset LD_LIBRARY_PATH
 PYTHON_BIN="${ENV_PREFIX}/bin/python"
 
 # Ensure watch_up daemon is running so ep100 eval JSONs/CSVs/reports sync automatically
-bash "${REPO_ROOT}/w.sh"
+bash "${REPO_ROOT}/w.sh" --stop-old
 
 TS="$(date +%Y%m%d_%H%M%S)"
 LOG_FILE="/2TB/cjy/logs/Gaussian-STFA/fe3dgs_ep100_backfill_gpu${GPU_ID}_${TS}.log"

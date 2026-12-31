@@ -22,7 +22,7 @@ if command -v nvidia-smi >/dev/null 2>&1; then
   fi
 fi
 
-bash "${REPO_ROOT}/w.sh"
+bash "${REPO_ROOT}/w.sh" --stop-old
 
 TS="$(date +%Y%m%d_%H%M%S)"
 LOG_FILE="/2TB/cjy/logs/Gaussian-STFA/fe3dgs_gpu0_${TS}.log"

@@ -1,6 +1,7 @@
 # Gaussian-STFA Project State
 
-- **Updated**: 2027-01-01 00:51 (UTC+8)
+- **Updated**: 2027-01-01 00:53 (UTC+8)
+- **Manual ModelScope only**: launchers disable the old same-repo daemon via `bash w.sh --stop-old`. They never upload. After queue completion use `bash w.sh --dry-run` for preview or `bash w.sh` for one foreground incremental pass over the existing experiment/log roots. Retry the same command for failures. WSL mock verified legacy stop, preview, failure, retry and dedup. No actual ModelScope upload.
 - **Automatic lab queue prepared, NOT dispatched**. Lab hostname unresolved from Windows. From lab repo run `bash p.sh && bash q.sh` once. Detached queue waits for existing workers and both GPUs to idle, runs Van Fix400 F0/F3 then Ped Fix400 F0/F3 only after both Van eval markers and successful worker exits. Do not start rv/rp separately. PID and log in `/2TB/cjy/ms_cache/fix400_queue.state`. On failure inspect worker logs, fix cause and rerun `bash q.sh`. WSL mocked busy GPU, duplicate start, failure, restart, ordering and completed-stage skip passed. No GPU training tested.
 - **Ped Fix400 prepared, NOT launched**. User reports original Ped F3 at Ep295, peak S ~67.4 at Ep125, F0 ~66+. Selection source unverified. Drive oracle histories seen only through F3 Ep120/F0 Ep265. Check original server sampler revision before attributing differences. Preserve running queues.
 - **Workers**: each claims available arms from F0 then F3. Logs `/2TB/cjy/logs/Gaussian-STFA/{van,ped}fix_gpu*.log`, PID pointers `/2TB/cjy/ms_cache/{van,ped}fix_gpu*.state`. Isolated `work_dirs/ped_fix400/fe3dgs_ped_fix400ep/Ped_Fix400_Comparison.csv` separates both Valid selectors, Test-Oracle and fixed milestones. No substitution into original four-class mean.
@@ -15,7 +16,7 @@
 - `[GCP]` All VMs (`gaussian-stfa-l4`, `gaussian-stfa-l4-s2`, `siammo-h2-40-1223`) **`TERMINATED`** (`0/1` GPU).
 - `[Lab Server: ubuntu-C246-WU4]` `2 × RTX 2080 Ti`, isolated under `/2TB/cjy/`:
   - Env: `/2TB/cjy/envs/stfa_cjy` (`LD_LIBRARY_PATH` must be empty), Dataset: `/2TB/cjy/kitti_link`.
-  - Launchers: `r0.sh` (GPU 0), `r1.sh` (GPU 1), `w.sh` (`watch_up.py` -> ModelScope -> GitHub Actions -> Drive), `s.sh` (4-category status), `e100.sh` (`ep100` + `val-3anchor` backfill).
+  - Launchers: `r0.sh` (GPU 0), `r1.sh` (GPU 1), `w.sh` (manual one-pass ModelScope upload), `s.sh` (4-category status), `e100.sh` (`ep100` + `val-3anchor` backfill).
   - **Next Queue (`r0.sh` + `r1.sh`)**: 8-task Full-Power Aligned 4-Category Queue (`cyc:400` -> `van:400` -> `ped:400` -> `car:200`, `Arm 0` vs `Arm 3`) isolated under `work_dirs/fullpower_aligned/`, retaining only `100/200/300/400` (`100/200` on Car) + `best_ours_val` + `best_test_oracle`, auto-generating `FullPower_4Cat_Aligned_Summary.{md,csv}`.
 
 ## 2. Completed Experimental Milestones & Verdicts

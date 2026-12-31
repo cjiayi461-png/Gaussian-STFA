@@ -2,6 +2,7 @@ import os
 import os.path as osp
 import sys
 import tempfile
+from unittest.mock import patch
 
 REPO_ROOT = osp.dirname(osp.dirname(osp.abspath(__file__)))
 if REPO_ROOT not in sys.path:
@@ -10,7 +11,8 @@ if REPO_ROOT not in sys.path:
 import watch_up
 
 
-def test_watch_up_hierarchy_state_dedup_and_exclusions():
+@patch('watch_up.subprocess.run', return_value=watch_up.subprocess.CompletedProcess([], 0))
+def test_watch_up_hierarchy_state_dedup_and_exclusions(mock_upload):
     with tempfile.TemporaryDirectory() as tmp:
         out_root = osp.join(tmp, 'exp_out')
         arm_dir = osp.join(out_root, 'fe3dgs_car_100ep', 'arm3_method_b_3dgs')
@@ -44,13 +46,16 @@ def test_watch_up_hierarchy_state_dedup_and_exclusions():
         state_file = osp.join(tmp, 'ms_cache', 'state.json')
 
         # 1. Initial dry-run scan (0.05s stability window for fast test)
+        watch_up.run_single_scan(repo_root=tmp, uploader_bin=sys.executable, state_path=state_file,
+                                 extra_roots=[tmp], stability_sec=0, dry_run=True)
+        assert not osp.exists(state_file) and not mock_upload.called
         res1 = watch_up.run_single_scan(
             repo_root=tmp,
-            uploader_bin='/nonexistent/u',
+            uploader_bin=sys.executable,
             state_path=state_file,
             extra_roots=[out_root],
             stability_sec=0.05,
-            dry_run=True,
+            dry_run=False,
         )
         assert res1['uploaded'] == 3, f'Expected 3 eligible files uploaded, got {res1}'
 
@@ -68,11 +73,11 @@ def test_watch_up_hierarchy_state_dedup_and_exclusions():
         # 2. Second scan with no changes -> 0 uploads
         res2 = watch_up.run_single_scan(
             repo_root=tmp,
-            uploader_bin='/nonexistent/u',
+            uploader_bin=sys.executable,
             state_path=state_file,
             extra_roots=[out_root],
             stability_sec=0.05,
-            dry_run=True,
+            dry_run=False,
         )
         assert res2['uploaded'] == 0, f'Unchanged files should be skipped: {res2}'
 
@@ -81,17 +86,18 @@ def test_watch_up_hierarchy_state_dedup_and_exclusions():
             f.write('{"epoch": 45, "loss": 1.10}\n')
         res3 = watch_up.run_single_scan(
             repo_root=tmp,
-            uploader_bin='/nonexistent/u',
+            uploader_bin=sys.executable,
             state_path=state_file,
             extra_roots=[out_root],
             stability_sec=0.05,
-            dry_run=True,
+            dry_run=False,
         )
         assert res3['uploaded'] == 1, f'Modified log file should trigger 1 re-upload: {res3}'
     print('[PASS] watch_up hierarchy, 10s stability flow, deduplication & exclusions verified')
 
 
-def test_defer_best_checkpoint_until_training_finished():
+@patch('watch_up.subprocess.run', return_value=watch_up.subprocess.CompletedProcess([], 0))
+def test_defer_best_checkpoint_until_training_finished(mock_upload):
     with tempfile.TemporaryDirectory() as tmp:
         out_root = osp.join(tmp, 'Gaussian-STFA-FE')
         arm1_dir = osp.join(out_root, 'frontend_3dgs_car_100ep', 'arm1_ctrl_a_geom')
@@ -111,11 +117,11 @@ def test_defer_best_checkpoint_until_training_finished():
         # 1. Before epoch_100.pth / .eval_done: milestone_epoch_40 uploads, both best_*.pth are skipped
         res1 = watch_up.run_single_scan(
             repo_root=tmp,
-            uploader_bin='/nonexistent/u',
+            uploader_bin=sys.executable,
             state_path=state_file,
             extra_roots=[out_root],
             stability_sec=0.05,
-            dry_run=True,
+            dry_run=False,
         )
         assert res1['uploaded'] == 1, f'Expected only milestone_epoch_40 uploaded, got {res1}'
         st1 = watch_up.load_state(state_file)
@@ -130,11 +136,11 @@ def test_defer_best_checkpoint_until_training_finished():
 
         res2 = watch_up.run_single_scan(
             repo_root=tmp,
-            uploader_bin='/nonexistent/u',
+            uploader_bin=sys.executable,
             state_path=state_file,
             extra_roots=[out_root],
             stability_sec=0.05,
-            dry_run=True,
+            dry_run=False,
         )
         assert res2['uploaded'] == 2, f'Expected epoch_100 + final best_15 uploaded, got {res2}'
         st2 = watch_up.load_state(state_file)
@@ -151,11 +157,11 @@ def test_defer_best_checkpoint_until_training_finished():
 
         res3 = watch_up.run_single_scan(
             repo_root=tmp,
-            uploader_bin='/nonexistent/u',
+            uploader_bin=sys.executable,
             state_path=state_file,
             extra_roots=[f'{out_root}:CustomFE'],
             stability_sec=0.05,
-            dry_run=True,
+            dry_run=False,
         )
         st3 = watch_up.load_state(state_file)
         assert 'CustomFE/frontend_3dgs_ped_100ep/arm3_method_b_3dgs/best_precision_epoch_75.pth' in st3
