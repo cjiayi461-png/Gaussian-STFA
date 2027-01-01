@@ -2,19 +2,34 @@
 # One detached lab queue. Keep fd 9 across setsid and workers, never in watch_up.
 set -euo pipefail
 unset LD_LIBRARY_PATH
-cd "$(dirname "$0")"
+cd -P "$(dirname "$0")"
 lab=/2TB/cjy
+[[ "$PWD" == "$lab/"* ]] || { echo "Run from a checkout under $lab"; exit 1; }
+umask 077
+if [[ $# == 0 ]]; then
+  if [[ ${CUDA_VISIBLE_DEVICES+x} && "$CUDA_VISIBLE_DEVICES" != 0,1 ]]; then
+    echo "Dual GPU queue requires both devices. Check your allocation."; exit 1
+  fi
+  exec /usr/bin/env -i HOME="$lab/.queue_home" LANG=C.UTF-8 \
+    PATH="$lab/envs/stfa_cjy/bin:/usr/bin:/bin" PYTHONNOUSERSITE=1 \
+    TMPDIR="$lab/tmp" XDG_CACHE_HOME="$lab/.cache" /bin/bash ./q.sh --launch
+fi
 logs="$lab/logs/Gaussian-STFA"
 state="$lab/ms_cache/fix400_queue.state"
 base="$lab/work_dirs/Gaussian-STFA-FE"
 [[ "$PWD" != "$lab/"* ]] || base="$PWD/work_dirs"
 
-if [[ $# == 0 ]]; then
+if [[ "$1" == --launch ]]; then
+  for path in "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_CACHE_HOME/kitti_preload" \
+              "$logs" "$lab/ms_cache" "$base" "$base/van_fix400" "$base/ped_fix400" "$lab/envs/stfa_cjy"; do
+    [[ "$(realpath -m "$path")" == "$lab/"* ]] || { echo "Path outside $lab: $path"; exit 1; }
+  done
   for tool in flock setsid nvidia-smi pgrep; do command -v "$tool" >/dev/null; done
   [[ -x "$lab/envs/stfa_cjy/bin/python" && -d "$lab/kitti_link" ]] || {
     echo "Missing lab environment or KITTI link"; exit 1;
   }
-  mkdir -p "$logs" "$lab/ms_cache"
+  mkdir -p "$logs" "$lab/ms_cache" "$HOME" "$TMPDIR" "$XDG_CACHE_HOME"
+  "$lab/envs/stfa_cjy/bin/python" -I -B -c 'import sys; assert sys.prefix == sys.argv[1], sys.prefix' "$lab/envs/stfa_cjy"
   bash w.sh --stop-old
   exec 9>"$state.lock"
   if ! flock -n 9; then

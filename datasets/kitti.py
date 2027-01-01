@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import os
 import pickle
+import tempfile
 from collections import defaultdict
 from . import points_utils
 from mmengine.registry import DATASETS
@@ -65,7 +66,10 @@ class KittiDataset:
         cache_dir = os.environ.get('KITTI_CACHE_DIR', '')
         alt_cache_path = os.path.join(cache_dir, fname) if cache_dir else ''
 
-        for cand in (preload_data_path, alt_cache_path):
+        private = os.environ.get('KITTI_PRIVATE_CACHE') == '1'
+        if private and not os.path.isabs(cache_dir):
+            raise ValueError('Private KITTI cache requires an absolute KITTI_CACHE_DIR')
+        for cand in ((alt_cache_path,) if private else (preload_data_path, alt_cache_path)):
             if cand and os.path.isfile(cand):
                 print(f'loading from saved file {cand}.')
                 with open(cand, 'rb') as f:
@@ -78,6 +82,19 @@ class KittiDataset:
             for anno in self.tracklet_anno_list[i]:
                 frames.append(self._get_frame_from_anno(anno))
             training_samples.append(frames)
+
+        if private:
+            # Two workers can build the same cache concurrently. Publish complete files only.
+            os.makedirs(cache_dir, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as tmp:
+                try:
+                    pickle.dump(training_samples, tmp)
+                    tmp.close()
+                    os.replace(tmp.name, alt_cache_path)
+                finally:
+                    if os.path.exists(tmp.name):
+                        os.unlink(tmp.name)
+            return training_samples
 
         save_target = preload_data_path
         if not os.access(self.KITTI_Folder, os.W_OK) and alt_cache_path:

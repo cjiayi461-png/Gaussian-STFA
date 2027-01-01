@@ -3,11 +3,17 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sed "s|^lab=.*|lab=$tmp|" q.sh > "$tmp/q.sh"
+sed "s|^lab=.*|lab=$tmp/lab|" q.sh > "$tmp/q.sh"
+mkdir -p "$tmp/lab/repo"
+mv "$tmp/q.sh" "$tmp/lab/repo/"
 cd "$tmp"
-mkdir -p envs/stfa_cjy/bin kitti_link scripts
+cd lab
+mkdir -p envs/stfa_cjy/bin kitti_link repo/scripts ms_cache
 ln -s /bin/true envs/stfa_cjy/bin/python
-export PATH="$tmp:$PATH"
+cd repo
+ln -s ../ms_cache ms_cache
+unset CUDA_VISIBLE_DEVICES
+export PYTHONPATH=/unrelated PYTHONUSERBASE=/unrelated LD_LIBRARY_PATH=/unrelated
 echo '[[ "$1" == --stop-old ]]' > w.sh
 printf '#!/bin/bash\nexit 1\n' > pgrep
 printf '#!/bin/bash\n/bin/sleep 0.05\n' > sleep
@@ -16,11 +22,14 @@ cat > nvidia-smi <<'MOCK'
 if [[ "$*" == *memory.used* ]]; then echo 22; elif [[ -f busy ]]; then echo 123; fi
 MOCK
 chmod +x pgrep sleep nvidia-smi
+mv pgrep sleep nvidia-smi ../envs/stfa_cjy/bin/
 cat > scripts/_van_fix_worker.sh <<'MOCK'
 set -eu
+[[ "$HOME" == "${PWD%/*}/.queue_home" && "$PYTHONNOUSERSITE" == 1 ]]
+[[ -z "${PYTHONPATH:-}${LD_LIBRARY_PATH:-}${PYTHONUSERBASE:-}" ]]
 arm=arm0_hard_mean
 if [[ $1 == 1 ]]; then arm=arm3_method_b_3dgs; /bin/sleep 0.1; fi
-dir="work_dirs/Gaussian-STFA-FE/${2}_fix400/fe3dgs_${2}_fix400ep/$arm"
+dir="work_dirs/${2}_fix400/fe3dgs_${2}_fix400ep/$arm"
 [[ ! -f "$dir/.eval_done" ]] || exit 0
 echo "$2 $1" >> events
 if [[ -f fail && $2 == van && $1 == 1 ]]; then exit 7; fi

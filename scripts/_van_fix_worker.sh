@@ -11,7 +11,9 @@ case "${FIX_CAT}" in
 esac
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
-export PYTHONPATH="$(pwd):${PYTHONPATH:-}"
+unset PYTHONHOME PYTHONUSERBASE
+export PYTHONNOUSERSITE=1
+export PYTHONPATH="$REPO_ROOT"
 
 export CUDA_VISIBLE_DEVICES="${GPU_SLOT}"
 export TMPDIR="/2TB/cjy/tmp"
@@ -46,6 +48,8 @@ fi
 set -u
 unset LD_LIBRARY_PATH
 PYTHON_BIN="${ENV_PREFIX}/bin/python"
+export PYTHONPATH="$REPO_ROOT" PYTHONNOUSERSITE=1
+export KITTI_PRIVATE_CACHE=1
 
 export KITTI_DATA_DIR="/2TB/cjy/kitti_link"
 
