@@ -433,9 +433,12 @@ class PointToStride2Aggregator(nn.Module):
         # Scatter M_v, R_v, sum(w_iv * f_i), real_occ_v, and contributor counts onto M active voxels
         flat_v = vox_idx.reshape(-1)  # (N*K,)
         flat_w = w_iv.reshape(-1)     # (N*K,)
-        nz_mask = flat_w > 1e-7
-        flat_v_nz = flat_v[nz_mask]
-        flat_w_nz = flat_w[nz_mask]
+        # Compact once so every scatter uses exactly the same point/voxel pairs.
+        if flat_v.numel() != flat_w.numel():
+            raise RuntimeError(f'Candidate/weight size mismatch: {flat_v.shape} vs {flat_w.shape}')
+        pair_idx = torch.nonzero(flat_w > 1e-7, as_tuple=False).flatten()
+        flat_v_nz = flat_v.index_select(0, pair_idx)
+        flat_w_nz = flat_w.index_select(0, pair_idx)
 
         m_v = torch.zeros(m_act, device=device, dtype=torch.float32)
         r_v = torch.zeros((m_act, 3), device=device, dtype=torch.float32)
@@ -445,11 +448,11 @@ class PointToStride2Aggregator(nn.Module):
 
         if flat_v_nz.numel() > 0:
             m_v.index_add_(0, flat_v_nz, flat_w_nz)
-            flat_wr = (w_iv.unsqueeze(-1) * d_meters).reshape(-1, 3)[nz_mask]
+            flat_wr = flat_w_nz.unsqueeze(-1) * d_meters.reshape(-1, 3).index_select(0, pair_idx)
             r_v.index_add_(0, flat_v_nz, flat_wr)
 
             # Expand point features f_i across active pairs only
-            pt_rep = torch.arange(n_pts, device=device, dtype=torch.long).unsqueeze(1).expand(-1, k_cand).reshape(-1)[nz_mask]
+            pt_rep = torch.div(pair_idx, k_cand, rounding_mode='floor')
             wf_v.index_add_(0, flat_v_nz, flat_w_nz.unsqueeze(-1) * f_i[pt_rep])
 
             sig_contrib = (flat_w_nz > 1e-3).float()
