@@ -47,7 +47,7 @@ fi
 MOCK
 chmod +x ../envs/stfa_cjy/bin/python
 finish() {
-  read -r pid log < ms_cache/fix400_queue.state
+  read -r pid log < ms_cache/fix400_gpu1.state
   for i in {1..100}; do
     if grep -q 'queue exit=' "$log"; then break; fi
     /bin/sleep 0.05
@@ -56,6 +56,12 @@ finish() {
   grep -q "queue exit=$1" "$log"
   /bin/sleep 0.1
 }
+exec 7>ms_cache/fix400_queue.state.lock
+flock -n 7
+echo OLD > ms_cache/fix400_queue.state
+old=work_dirs/van_fix400/fe3dgs_van_fix400ep
+mkdir -p "$old/arm3_method_b_3dgs/.claim_lock" "$old/arm0_hard_mean" "$old/eval_json"
+touch "$old/arm0_hard_mean/.eval_done" "$old/eval_json/arm0_hard_mean_ep100_test.json"
 touch missing
 if bash q.sh; then exit 1; fi
 rm missing
@@ -71,6 +77,7 @@ finish 1
 rm fail
 bash q.sh
 finish 0
+bash q.sh status | grep 'GPU 1 recovery queue complete'
 sed 's|.*/||' events > actual
 diff -u - actual <<'EXPECTED'
 kitti_van_fix400_arm3_method_b_3dgs.py
@@ -78,7 +85,10 @@ kitti_van_fix400_arm3_method_b_3dgs.py
 kitti_ped_fix400_arm0_hard_mean.py
 kitti_ped_fix400_arm3_method_b_3dgs.py
 EXPECTED
-[[ ! -e work_dirs/van_fix400/fe3dgs_van_fix400ep/arm0_hard_mean ]]
+new=work_dirs/gpu1_recovery/van_fix400/fe3dgs_van_fix400ep
+[[ -L "$new/arm0_hard_mean" && -f "$new/eval_json/arm0_hard_mean_ep100_test.json" ]]
+[[ -d "$old/arm3_method_b_3dgs/.claim_lock" && ! -e "$old/arm3_method_b_3dgs/epoch_400.pth" ]]
+[[ "$(cat ms_cache/fix400_queue.state)" == OLD ]]
 bash q.sh
 finish 0
 [[ $(wc -l < events) == 4 ]]

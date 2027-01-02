@@ -196,9 +196,16 @@ def run_single_scan(
     stability_sec: float = 10.0,
     upload_timeout_sec: int = 900,
     dry_run: bool = False,
+    recovery_only: bool = False,
 ):
     state = load_state(state_path)
-    roots = discover_scan_roots(repo_root, extra_roots)
+    if recovery_only:
+        recovery = osp.join(repo_root, 'work_dirs', 'gpu1_recovery')
+        if not osp.isdir(recovery) or osp.realpath(recovery) != osp.abspath(recovery):
+            raise ValueError('Missing or redirected GPU 1 recovery root')
+        roots = [(recovery, 'Gaussian-STFA-FE/gpu1_recovery')]
+    else:
+        roots = discover_scan_roots(repo_root, extra_roots)
     if not roots:
         _log('No existing output directories to scan yet.')
         return {'uploaded': 0, 'failed': 0, 'skipped_unstable': 0}
@@ -291,6 +298,7 @@ def main():
     ap.add_argument('--stability-sec', type=float, default=10.0, help='Write stability window (default: 10s)')
     ap.add_argument('--extra-root', action='append', default=[])
     ap.add_argument('--once', action='store_true', help='Run one scan cycle and exit')
+    ap.add_argument('--gpu1', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args()
 
@@ -302,7 +310,7 @@ def main():
         state_path=args.state_file,
         extra_roots=args.extra_root,
         stability_sec=args.stability_sec,
-        dry_run=args.dry_run,
+        dry_run=args.dry_run, recovery_only=args.gpu1,
     )
     return int(bool(result['failed'] or result['skipped_unstable']))
 

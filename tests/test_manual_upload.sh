@@ -30,4 +30,12 @@ rm fail
 bash w.sh
 bash w.sh
 [[ $(wc -l < calls) == 2 ]]
+exec 7>ms_cache/fix400_queue.state.lock
+flock -n 7
+mkdir -p work_dirs/gpu1_recovery
+echo result > work_dirs/gpu1_recovery/new.log
+ln -s "$tmp/work_dirs/out.log" work_dirs/gpu1_recovery/old.log
+bash w.sh --gpu1
+bash w.sh --gpu1
+[[ $(wc -l < calls) == 3 && $(tail -1 calls) == */gpu1_recovery/new.log ]]
 echo PASS

@@ -11,7 +11,7 @@ from scripts.summarize_fullpower_aligned import (
 )
 
 
-def compare(base):
+def compare(base, reference_base=None):
     root = Path(base) / 'ped_fix400' / 'fe3dgs_ped_fix400ep'
     path = root / 'Ped_Fix400_Comparison.csv'
     tmp = path.with_suffix(f'.{os.getpid()}.tmp')
@@ -21,7 +21,7 @@ def compare(base):
                          'original_S', 'original_P', 'fix_S', 'fix_P', 'delta_S', 'delta_P'])
         for proto, _ in PROTOCOLS_FP:
             for arm, _ in ARMS_FP:
-                old = _resolve_fp_entry(base, 'ped', arm, proto) or {}
+                old = _resolve_fp_entry(reference_base or base, 'ped', arm, proto) or {}
                 new = _resolve_root_entry(root, 400, 'ped', arm, proto) or {}
                 metrics = ('success', 'precision')
                 writer.writerow([proto, arm, old.get('source'), new.get('source'),
@@ -34,4 +34,6 @@ def compare(base):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--work-base', required=True)
-    print(compare(parser.parse_args().work_base))
+    parser.add_argument('--reference-base')
+    args = parser.parse_args()
+    print(compare(args.work_base, args.reference_base))

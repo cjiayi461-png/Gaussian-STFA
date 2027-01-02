@@ -9,6 +9,16 @@ state="$cache/gaussian_stfa_upload_state.json"
 python=/2TB/cjy/envs/stfa_cjy/bin/python
 [[ -x "$python" ]] || python=python3
 
+if [[ "${1:-}" == --gpu1 ]]; then
+  shift
+  [[ $# == 0 || ( $# == 1 && "$1" == --dry-run ) ]] || exit 2
+  exec 8>"$cache/fix400_gpu1.state.lock"
+  flock -n 8 || { echo "GPU 1 queue or upload active"; exit 1; }
+  export MODELSCOPE_CACHE="$cache"
+  exec "$python" -B -u "$root/watch_up.py" --once --gpu1 --repo-root "$root" \
+    --uploader /2TB/cjy/u --state-file "$cache/gpu1_upload_state.json" "$@"
+fi
+
 # Match the exact legacy launcher argv, never a trainer or a manual upload.
 "$python" -B - "$root" "$state" <<'PY'
 import os, signal, sys, time
@@ -41,6 +51,8 @@ for proc in Path('/proc').glob('[0-9]*'):
 PY
 [[ "${1:-}" != --stop-old ]] || exit 0
 [[ $# == 0 || ( $# == 1 && "$1" == --dry-run ) ]] || exit 2
+exec 7>"$cache/fix400_gpu1.state.lock"
+flock -n 7 || { echo "GPU 1 queue or upload active"; exit 1; }
 exec 8>"$cache/fix400_queue.state.lock"
 flock -n 8 || { echo "Queue or upload still active. Wait for completion."; exit 1; }
 if pgrep -f '(^|[ /])(_fe_gpu_worker|_van_fix_worker)\.sh([ ]|$)' >/dev/null; then

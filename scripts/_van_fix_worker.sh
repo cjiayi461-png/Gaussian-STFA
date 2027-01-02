@@ -68,7 +68,8 @@ echo "[${FIX_CAT}Fix-Worker] Started ${FIX_CAT} Fix400 Queue at $(date '+%F %T')
 echo "[${FIX_CAT}Fix-Worker] LD=[${LD_LIBRARY_PATH:-}] TMPDIR=${TMPDIR} PYTHON=${PYTHON_BIN} KITTI_DATA_DIR=${KITTI_DATA_DIR}"
 echo "=================================================================="
 
-"${PYTHON_BIN}" -B -c "import torch; assert torch.cuda.is_available(); x=torch.randn(1000,1000,device='cuda').sum().item(); print(f'[CUDA Pre-check OK] torch={torch.__version__} sum={x:.2f}')"
+echo "CUDA precheck on $DEVICE (90s limit)"
+timeout -k 5 90 "${PYTHON_BIN}" -B -c "import torch; assert torch.cuda.is_available() and torch.cuda.device_count() == 1; x=torch.randn(1000,1000,device='cuda').sum().item(); print(f'[CUDA Pre-check OK] torch={torch.__version__} sum={x:.2f}')"
 
 "${PYTHON_BIN}" -B tests/test_frontend_3dgs.py
 
@@ -107,18 +108,38 @@ resolve_work_base() {
   fi
 }
 
-WORK_BASE="$(resolve_work_base)"
+REFERENCE_BASE="$(resolve_work_base)"
+WORK_BASE="$REFERENCE_BASE"
+if [[ -n "$ONLY_ARM" ]]; then
+  WORK_BASE="$REFERENCE_BASE/gpu1_recovery"
+fi
 WORK_ROOT="${WORK_BASE}/${FIX_CAT}_fix400/fe3dgs_${FIX_CAT}_fix400ep"
+
+# Reuse completed Van F0 for comparison only. Never link the failed Van F3.
+if [[ -n "$ONLY_ARM" && "$FIX_CAT" == van ]]; then
+  old="$REFERENCE_BASE/van_fix400/fe3dgs_van_fix400ep"
+  if [[ -f "$old/arm0_hard_mean/.eval_done" ]]; then
+    mkdir -p "$WORK_ROOT"/{eval_json,per_frame,probes}
+    for src in "$old/arm0_hard_mean" "$old"/eval_json/arm0_hard_mean_*.json \
+               "$old"/per_frame/arm0_hard_mean_*.csv "$old"/probes/val_3anchor_selection_arm0_hard_mean.json; do
+      [[ -e "$src" ]] || continue
+      dst="$WORK_ROOT/${src#"$old"/}"
+      [[ -e "$dst" ]] || ln -s "$src" "$dst"
+    done
+  else
+    echo "Van F0 .eval_done missing. Running F3 only without paired analysis."
+  fi
+fi
 
 update_fullpower_summary() {
   if [[ "${FIX_CAT}" == ped ]]; then
-    "${PYTHON_BIN}" -B scripts/compare_ped_fix400.py --work-base "${WORK_BASE}"
+    "${PYTHON_BIN}" -B scripts/compare_ped_fix400.py --work-base "${WORK_BASE}" --reference-base "$REFERENCE_BASE"
     return
   fi
   mkdir -p "${WORK_BASE}/fullpower_aligned"
   local SUM_LOCK="${WORK_BASE}/fullpower_aligned/.sum_fp_lock"
   if claim_arm "${SUM_LOCK}"; then
-    "${PYTHON_BIN}" -B scripts/summarize_fullpower_aligned.py --work-base "${WORK_BASE}" || true
+    "${PYTHON_BIN}" -B scripts/summarize_fullpower_aligned.py --work-base "${WORK_BASE}" --reference-base "$REFERENCE_BASE" || true
     rm -rf "${SUM_LOCK}" 2>/dev/null || true
   fi
 }

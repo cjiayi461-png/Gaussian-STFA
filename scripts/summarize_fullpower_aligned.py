@@ -138,7 +138,8 @@ def _resolve_van_fix_entry(work_base: str, arm: str, proto: str):
     return _resolve_root_entry(wroot, 400, 'van', arm, proto)
 
 
-def summarize_fullpower(work_base: str):
+def summarize_fullpower(work_base: str, reference_base=None):
+    reference_base = reference_base or work_base
     out_dir = osp.join(work_base, 'fullpower_aligned')
     os.makedirs(out_dir, exist_ok=True)
 
@@ -171,7 +172,7 @@ def summarize_fullpower(work_base: str):
         for arm_key, arm_label in ARMS_FP:
             cat_m = {}
             for cat in ('car', 'ped', 'van', 'cyc'):
-                m = _resolve_fp_entry(work_base, cat, arm_key, proto_key)
+                m = _resolve_fp_entry(reference_base, cat, arm_key, proto_key)
                 if m is not None:
                     cat_m[cat] = m
             agg = compute_official_4cat_mean(cat_m)
@@ -243,8 +244,8 @@ def summarize_fullpower(work_base: str):
             '|---|---:|---:|---:|---:|',
         ]
         for proto_key, proto_title in PROTOCOLS_FP:
-            old0 = _resolve_fp_entry(work_base, 'van', 'arm0_hard_mean', proto_key)
-            old3 = _resolve_fp_entry(work_base, 'van', 'arm3_method_b_3dgs', proto_key)
+            old0 = _resolve_fp_entry(reference_base, 'van', 'arm0_hard_mean', proto_key)
+            old3 = _resolve_fp_entry(reference_base, 'van', 'arm3_method_b_3dgs', proto_key)
             fix0 = _resolve_van_fix_entry(work_base, 'arm0_hard_mean', proto_key)
             fix3 = _resolve_van_fix_entry(work_base, 'arm3_method_b_3dgs', proto_key)
             if fix0 is None and fix3 is None:
@@ -265,7 +266,7 @@ def summarize_fullpower(work_base: str):
             for arm_k, fix_m in (('arm0_hard_mean', fix0), ('arm3_method_b_3dgs', fix3)):
                 cm = {}
                 for c in ('car', 'ped', 'cyc'):
-                    mc = _resolve_fp_entry(work_base, c, arm_k, proto_key)
+                    mc = _resolve_fp_entry(reference_base, c, arm_k, proto_key)
                     if mc is not None:
                         cm[c] = mc
                 if fix_m is not None:
@@ -319,8 +320,9 @@ def summarize_fullpower(work_base: str):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--work-base', required=True)
+    ap.add_argument('--reference-base')
     args = ap.parse_args()
-    summarize_fullpower(args.work_base)
+    summarize_fullpower(args.work_base, args.reference_base)
 
 
 if __name__ == '__main__':
