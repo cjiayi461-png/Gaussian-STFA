@@ -15,7 +15,13 @@ unset PYTHONHOME PYTHONUSERBASE
 export PYTHONNOUSERSITE=1
 export PYTHONPATH="$REPO_ROOT"
 
-export CUDA_VISIBLE_DEVICES="${GPU_SLOT}"
+ONLY_ARM="${3:-}"
+DEVICE="${GPU_SLOT}"
+if [[ -n "$ONLY_ARM" ]]; then
+  [[ "$GPU_SLOT" == 1 && "${CUDA_VISIBLE_DEVICES:-}" == GPU-* ]] || exit 2
+  DEVICE="$CUDA_VISIBLE_DEVICES"
+fi
+export CUDA_VISIBLE_DEVICES="$DEVICE"
 export TMPDIR="/2TB/cjy/tmp"
 export TEMP="/2TB/cjy/tmp"
 export TMP="/2TB/cjy/tmp"
@@ -48,6 +54,7 @@ fi
 set -u
 unset LD_LIBRARY_PATH
 PYTHON_BIN="${ENV_PREFIX}/bin/python"
+export CUDA_VISIBLE_DEVICES="$DEVICE"
 export PYTHONPATH="$REPO_ROOT" PYTHONNOUSERSITE=1
 export KITTI_PRIVATE_CACHE=1
 
@@ -142,6 +149,7 @@ try_finalize_fix() {
 
 for item in "${TASKS[@]}"; do
   IFS=':' read -r CAT EP_MAX ARM CFG <<< "${item}"
+  [[ -z "$ONLY_ARM" || "$ARM" == "$ONLY_ARM" ]] || continue
   ARM_DIR="${WORK_ROOT}/${ARM}"
   mkdir -p "${ARM_DIR}" "${WORK_ROOT}/eval_json" "${WORK_ROOT}/per_frame" "${WORK_ROOT}/probes"
 

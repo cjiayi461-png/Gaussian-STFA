@@ -6,10 +6,12 @@ trap 'rm -rf "$tmp"' EXIT
 sed "s|^lab=.*|lab=$tmp/lab|" q.sh > "$tmp/q.sh"
 mkdir -p "$tmp/lab/repo"
 mv "$tmp/q.sh" "$tmp/lab/repo/"
+mkdir -p "$tmp/lab/repo/scripts"
+sed "s|/2TB/cjy|$tmp/lab|g" scripts/_van_fix_worker.sh > "$tmp/lab/repo/scripts/_van_fix_worker.sh"
 cd "$tmp"
 cd lab
 mkdir -p envs/stfa_cjy/bin kitti_link repo/scripts ms_cache
-ln -s /bin/true envs/stfa_cjy/bin/python
+
 cd repo
 ln -s ../ms_cache ms_cache
 unset CUDA_VISIBLE_DEVICES
@@ -19,23 +21,31 @@ printf '#!/bin/bash\nexit 1\n' > pgrep
 printf '#!/bin/bash\n/bin/sleep 0.05\n' > sleep
 cat > nvidia-smi <<'MOCK'
 #!/bin/bash
+if [[ "$*" == *query-gpu=uuid* ]]; then
+  [[ "$2" == 1 && ! -f missing ]] || exit 1
+  echo GPU-abcd-1234; exit 0
+fi
+[[ "$2" == GPU-abcd-1234 ]] || exit 1
 if [[ "$*" == *memory.used* ]]; then echo 22; elif [[ -f busy ]]; then echo 123; fi
 MOCK
 chmod +x pgrep sleep nvidia-smi
 mv pgrep sleep nvidia-smi ../envs/stfa_cjy/bin/
-cat > scripts/_van_fix_worker.sh <<'MOCK'
+cat > ../envs/stfa_cjy/bin/python <<'MOCK'
+#!/bin/bash
 set -eu
 [[ "$HOME" == "${PWD%/*}/.queue_home" && "$PYTHONNOUSERSITE" == 1 ]]
-[[ -z "${PYTHONPATH:-}${LD_LIBRARY_PATH:-}${PYTHONUSERBASE:-}" ]]
-arm=arm0_hard_mean
-if [[ $1 == 1 ]]; then arm=arm3_method_b_3dgs; /bin/sleep 0.1; fi
-dir="work_dirs/${2}_fix400/fe3dgs_${2}_fix400ep/$arm"
-[[ ! -f "$dir/.eval_done" ]] || exit 0
-echo "$2 $1" >> events
-if [[ -f fail && $2 == van && $1 == 1 ]]; then exit 7; fi
-mkdir -p "$dir"
-touch "$dir/.eval_done"
+[[ -z "${LD_LIBRARY_PATH:-}${PYTHONUSERBASE:-}" ]]
+if [[ "$1" == -I ]]; then [[ -z "${PYTHONPATH:-}" ]]; exit; fi
+[[ "$CUDA_VISIBLE_DEVICES" == GPU-abcd-1234 && "$PYTHONPATH" == "$PWD" ]]
+if [[ "$*" == *" train.py "* ]]; then
+  echo "$4" >> events
+  if [[ -f fail && "$4" == *van* ]]; then exit 7; fi
+  touch "$6/epoch_400.pth"
+elif [[ "$*" == *resolve-ckpts* ]]; then
+  printf 'ep400\tstub.pth\n'
+fi
 MOCK
+chmod +x ../envs/stfa_cjy/bin/python
 finish() {
   read -r pid log < ms_cache/fix400_queue.state
   for i in {1..100}; do
@@ -46,19 +56,30 @@ finish() {
   grep -q "queue exit=$1" "$log"
   /bin/sleep 0.1
 }
+touch missing
+if bash q.sh; then exit 1; fi
+rm missing
+if CUDA_VISIBLE_DEVICES=0 bash q.sh; then exit 1; fi
 touch busy fail
-bash q.sh
+CUDA_VISIBLE_DEVICES=1 bash q.sh
 /bin/sleep 0.25
 bash q.sh | grep 'already active'
 [[ ! -f events ]]
 rm busy
 finish 1
-! grep -q ped events
+[[ $(wc -l < events) == 1 ]]
 rm fail
 bash q.sh
 finish 0
-[[ $(cut -d' ' -f1 events | xargs) == 'van van van ped ped' ]]
+sed 's|.*/||' events > actual
+diff -u - actual <<'EXPECTED'
+kitti_van_fix400_arm3_method_b_3dgs.py
+kitti_van_fix400_arm3_method_b_3dgs.py
+kitti_ped_fix400_arm0_hard_mean.py
+kitti_ped_fix400_arm3_method_b_3dgs.py
+EXPECTED
+[[ ! -e work_dirs/van_fix400/fe3dgs_van_fix400ep/arm0_hard_mean ]]
 bash q.sh
 finish 0
-[[ $(wc -l < events) == 5 ]]
+[[ $(wc -l < events) == 4 ]]
 echo PASS

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One detached lab queue. Keep fd 9 across setsid and workers, never in watch_up.
+# Detached GPU 1 recovery queue. Keep fd 9 across setsid and workers, never in watch_up.
 set -euo pipefail
 unset LD_LIBRARY_PATH
 cd -P "$(dirname "$0")"
@@ -7,8 +7,8 @@ lab=/2TB/cjy
 [[ "$PWD" == "$lab/"* ]] || { echo "Run from a checkout under $lab"; exit 1; }
 umask 077
 if [[ $# == 0 ]]; then
-  if [[ ${CUDA_VISIBLE_DEVICES+x} && "$CUDA_VISIBLE_DEVICES" != 0,1 ]]; then
-    echo "Dual GPU queue requires both devices. Check your allocation."; exit 1
+  if [[ ${CUDA_VISIBLE_DEVICES+x} && "$CUDA_VISIBLE_DEVICES" != 1 && "$CUDA_VISIBLE_DEVICES" != 0,1 ]]; then
+    echo "Recovery queue requires GPU 1. Check your allocation."; exit 1
   fi
   exec /usr/bin/env -i HOME="$lab/.queue_home" LANG=C.UTF-8 \
     PATH="$lab/envs/stfa_cjy/bin:/usr/bin:/bin" PYTHONNOUSERSITE=1 \
@@ -30,16 +30,21 @@ if [[ "$1" == --launch ]]; then
   }
   mkdir -p "$logs" "$lab/ms_cache" "$HOME" "$TMPDIR" "$XDG_CACHE_HOME"
   "$lab/envs/stfa_cjy/bin/python" -I -B -c 'import sys; assert sys.prefix == sys.argv[1], sys.prefix' "$lab/envs/stfa_cjy"
+  uuid=$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader,nounits) || {
+    echo "Cannot identify GPU 1. No fallback to GPU 0."; exit 1;
+  }
+  [[ "$uuid" =~ ^GPU-[a-fA-F0-9-]+$ ]] || { echo "Invalid GPU 1 UUID: $uuid"; exit 1; }
+  export CUDA_VISIBLE_DEVICES="$uuid"
   bash w.sh --stop-old
   exec 9>"$state.lock"
   if ! flock -n 9; then
-    echo "Queue already active. See $state"
+    echo "Queue or upload already active. No new queue started. See $state"
     exit 0
   fi
   log="$logs/fix400_queue_$(date +%Y%m%d_%H%M%S)_$$.log"
   setsid bash ./q.sh --worker >>"$log" 2>&1 </dev/null &
   printf '%s\t%s\n' "$!" "$log" > "$state"
-  echo "Queue PID=$!  Log: $log"
+  echo "GPU 1 ($uuid) queue PID=$!  Log: $log"
   exit 0
 fi
 [[ "$1" == --worker ]] && flock -n 9 || exit 2
@@ -47,47 +52,36 @@ trap 'rc=$?; echo "$(date -Is) queue exit=$rc"' EXIT
 export SIAMMO_BATCH_SIZE=128
 
 idle() {
-  local slot used pids rc
-  # Existing queues may briefly have no CUDA context between jobs.
-  if pgrep -f '(^|[ /])(_fe_gpu_worker|_van_fix_worker)\.sh([ ]|$)' >/dev/null; then
+  local used pids rc
+  if pgrep -f '(^|[ /])(_fe_gpu_worker|_van_fix_worker)\.sh[ ]+1([ ]|$)' >/dev/null; then
     return 1
   else
     rc=$?
     [[ $rc == 1 ]] || return 1
   fi
-  for slot in 0 1; do
-    used=$(nvidia-smi -i "$slot" --query-gpu=memory.used --format=csv,noheader,nounits) || return 1
-    pids=$(nvidia-smi -i "$slot" --query-compute-apps=pid --format=csv,noheader,nounits) || return 1
-    [[ -z "$pids" && "$used" =~ ^[0-9]+$ ]] && (( used <= 1000 )) || return 1
-  done
+  used=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=memory.used --format=csv,noheader,nounits) || return 1
+  pids=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-compute-apps=pid --format=csv,noheader,nounits) || return 1
+  [[ -z "$pids" && "$used" =~ ^[0-9]+$ ]] && (( used <= 1000 ))
 }
 
-complete() {
-  [[ -f "$root/arm0_hard_mean/.eval_done" && -f "$root/arm3_method_b_3dgs/.eval_done" ]]
-}
-
-for cat in van ped; do
+# Explicit allowlist: never schedule Van F0, even if its eval marker is missing.
+for task in van:arm3_method_b_3dgs ped:arm0_hard_mean ped:arm3_method_b_3dgs; do
+  IFS=: read -r cat arm <<< "$task"
   root="$base/${cat}_fix400/fe3dgs_${cat}_fix400ep"
-  if complete; then echo "$cat already complete"; continue; fi
-  echo "$(date -Is) waiting for both GPUs before $cat"
+  done_file="$root/$arm/.eval_done"
+  if [[ -f "$done_file" ]]; then echo "$task already complete"; continue; fi
+  echo "$(date -Is) waiting for GPU 1 ($CUDA_VISIBLE_DEVICES) before $task"
   until idle && sleep 30 && idle; do sleep 120; done
-  if complete; then echo "$cat completed while waiting"; continue; fi
-  workers=()
-  for slot in 0 1; do
-    log="$logs/${cat}fix_gpu${slot}_$(date +%Y%m%d_%H%M%S)_$$.log"
-    bash scripts/_van_fix_worker.sh "$slot" "$cat" >"$log" 2>&1 &
-    workers+=("$!")
-    printf '%s\t%s\n' "$!" "$log" > "$lab/ms_cache/${cat}fix_gpu${slot}.state"
-    echo "$(date -Is) $cat GPU=$slot PID=$! log=$log"
-  done
-  failed=0
-  for pid in "${workers[@]}"; do
-    wait "$pid" || { echo "worker $pid failed ($?)"; failed=1; }
-  done
-  if (( failed )) || ! complete; then
-    echo "STOP: $cat failed or missing .eval_done. Check worker logs before restarting."
+  if [[ -f "$done_file" ]]; then echo "$task completed while waiting"; continue; fi
+  log="$logs/${cat}fix_gpu1_${arm}_$(date +%Y%m%d_%H%M%S)_$$.log"
+  bash scripts/_van_fix_worker.sh 1 "$cat" "$arm" >"$log" 2>&1 &
+  pid=$!
+  printf '%s\t%s\n' "$pid" "$log" > "$lab/ms_cache/${cat}fix_gpu1.state"
+  echo "$(date -Is) $task GPU=1 PID=$pid log=$log"
+  if ! wait "$pid" || [[ ! -f "$done_file" ]]; then
+    echo "STOP: $task failed or missing .eval_done. Check $log before restarting."
     exit 1
   fi
-  echo "$(date -Is) $cat both arms evaluated"
+  echo "$(date -Is) $task evaluated"
 done
-echo "Van and Ped Fix400 complete"
+echo "GPU 1 recovery queue complete"
