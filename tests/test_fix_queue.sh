@@ -18,15 +18,15 @@ unset CUDA_VISIBLE_DEVICES
 export PYTHONPATH=/unrelated PYTHONUSERBASE=/unrelated LD_LIBRARY_PATH=/unrelated
 echo '[[ "$1" == --stop-old ]]' > w.sh
 printf '#!/bin/bash\nexit 1\n' > pgrep
-printf '#!/bin/bash\n/bin/sleep 0.05\n' > sleep
+printf '#!/bin/bash\nif [[ -e busy && "$1" == 120 ]]; then exec -a sleep /bin/sleep 120; fi\n/bin/sleep 0.05\n' > sleep
 cat > nvidia-smi <<'MOCK'
 #!/bin/bash
 if [[ "$*" == *query-gpu=uuid* ]]; then
   [[ "$2" == 1 && ! -f missing ]] || exit 1
   echo GPU-abcd-1234; exit 0
 fi
-[[ "$2" == GPU-abcd-1234 ]] || exit 1
-if [[ "$*" == *memory.used* ]]; then echo 22; elif [[ -f busy ]]; then echo 123; fi
+[[ "$2" == 1 ]] || exit 1
+if [[ "$*" == *memory.used* ]]; then echo " 1 "; elif [[ -f busy ]]; then echo 123; fi
 MOCK
 chmod +x pgrep sleep nvidia-smi
 mv pgrep sleep nvidia-smi ../envs/stfa_cjy/bin/
@@ -71,7 +71,13 @@ CUDA_VISIBLE_DEVICES=1 bash q.sh
 /bin/sleep 0.25
 bash q.sh | grep 'already active'
 [[ ! -f events ]]
+read -r waiting log < ms_cache/fix400_gpu1.state
+grep -q 'GPU 1 compute PID(s): 123' "$log"
+if bash q.sh reload 999999; then exit 1; fi
 rm busy
+bash q.sh reload "$waiting"
+read -r restarted _ < ms_cache/fix400_gpu1.state
+[[ "$waiting" != "$restarted" ]]
 finish 1
 [[ $(wc -l < events) == 1 ]]
 rm fail

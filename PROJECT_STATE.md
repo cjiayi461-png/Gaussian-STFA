@@ -1,6 +1,7 @@
 # Gaussian-STFA Project State
 
-- **Updated**: 2027-01-02 21:20 (UTC+8)
+- **Updated**: 2027-01-02 21:49 (UTC+8)
+- **GPU 1 wait**: screenshot shows queue 31124 sleeping, GPU index 1 reports 1 MiB and no compute PIDs, only GPU 0 worker visible. Cause unconfirmed. After pull run `bash q.sh reload 31124` once to replace only the verified waiting scheduler. Check `bash q.sh status`. Probe index 1, verify UUID before launch, log wait reasons. WSL simulated reload, busy GPU, unmatched PID, failure/restart and completion passed. Lab training not yet verified.
 - **Van F3 incident**: lab screenshot shows old GPU 0 trainer 26044 (worker 25956, queue 25940), index_add_ length 30720 vs 2498. Hardware cause unverified. Use one shared nonzero index for all scatter tensors. CPU frontend regression and WSL mock recovery passed. Screenshot at 21:17 shows SIGKILL pending, PID 26044 R, old queue 25940 still holding lock. Do not repeat recover.sh, remove locks or reset GPUs. Lab admin intervention may be needed.
 - **Lab isolation**: q.sh starts a clean child environment under /2TB/cjy, checks stfa_cjy prefix and main output paths, uses private HOME and disables user site packages. Fix workers use private KITTI cache only. WSL simulated queue and writable shared directory cache checks passed. No lab execution verified. Shared OS and GPUs remain shared.
 - **Manual ModelScope only**: after new queue completes, `bash w.sh --gpu1 --dry-run` to preview or `bash w.sh --gpu1` for recovery files only. Links to old results excluded. Normal w.sh still respects the old lock.

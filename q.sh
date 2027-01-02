@@ -18,6 +18,34 @@ base="$PWD/work_dirs/gpu1_recovery"
 logs="$base/logs"
 state="$lab/ms_cache/fix400_gpu1.state"
 
+# Replace only a verified, sleeping GPU 1 scheduler, never an active worker.
+if [[ "$1" == reload ]]; then
+  [[ ${2:-} =~ ^[1-9][0-9]*$ && -s "$state" ]] || exit 2
+  read -r pid log < "$state"
+  [[ "$pid" == "$2" && "$log" == "$logs"/fix400_gpu1_*.log ]] || {
+    echo "Queue identity changed. Run bash q.sh status"; exit 1;
+  }
+  if [[ -d "/proc/$pid" ]]; then
+    proc="/proc/$pid"
+    refuse() { echo "Not a sleeping GPU 1 scheduler. Left it running. Check bash q.sh status"; exit 1; }
+    [[ -O "$proc" && "$proc/cwd" -ef "$PWD" && "$proc/fd/1" -ef "$log" &&
+       "$proc/fd/9" -ef "$state.lock" ]] || refuse
+    [[ "$(tr '\0' ' ' < "$proc/cmdline")" == "bash ./q.sh --worker " ]] || refuse
+    child=$(cat "$proc/task/$pid/children")
+    [[ "$child" =~ ^([0-9]+)[[:space:]]*$ ]] || refuse
+    child="${BASH_REMATCH[1]}"
+    [[ "$(tr '\0' ' ' < "/proc/$child/cmdline")" == "sleep 120 " ]] || refuse
+    [[ "$(tail -n 1 "$log")" == *"waiting for GPU 1 "* || "$(tail -n 1 "$log")" == *"retry in 120s"* ]] || refuse
+    kill -TERM "$pid"
+    if [[ -O "/proc/$child" && "/proc/$child/fd/9" -ef "$state.lock" &&
+          "$(tr '\0' ' ' < "/proc/$child/cmdline")" == "sleep 120 " ]]; then
+      kill -TERM "$child" || true
+    fi
+  fi
+  flock -w 130 "$state.lock" true || { echo "Queue lock still busy"; exit 1; }
+  exec bash ./q.sh
+fi
+
 if [[ "$1" == status ]]; then
   [[ -s "$state" ]] || { echo "No GPU 1 queue state"; exit 1; }
   read -r pid log < "$state"
@@ -68,16 +96,29 @@ trap 'rc=$?; echo "$(date -Is) queue exit=$rc"' EXIT
 export SIAMMO_BATCH_SIZE=128
 
 idle() {
-  local used pids rc
-  if pgrep -f '(^|[ /])(_fe_gpu_worker|_van_fix_worker)\.sh[ ]+1([ ]|$)' >/dev/null; then
-    return 1
+  local used pids rc current workers
+  if workers=$(pgrep -f '(^|[ /])(_fe_gpu_worker|_van_fix_worker)\.sh[ ]+1([ ]|$)'); then
+    echo "GPU 1 worker PID(s): $workers"; return 1
   else
     rc=$?
-    [[ $rc == 1 ]] || return 1
+    [[ $rc == 1 ]] || { echo "pgrep failed (rc=$rc)"; return 1; }
   fi
-  used=$(timeout -k 5 20 nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=memory.used --format=csv,noheader,nounits) || return 1
-  pids=$(timeout -k 5 20 nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-compute-apps=pid --format=csv,noheader,nounits) || return 1
-  [[ -z "$pids" && "$used" =~ ^[0-9]+$ ]] && (( used <= 1000 ))
+  current=$(timeout -k 5 20 nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader,nounits) || {
+    echo "GPU 1 UUID query failed (rc=$?)"; return 1;
+  }
+  [[ "$current" == "$CUDA_VISIBLE_DEVICES" ]] || { echo "GPU 1 identity changed: $current"; return 1; }
+  used=$(timeout -k 5 20 nvidia-smi -i 1 --query-gpu=memory.used --format=csv,noheader,nounits) || {
+    echo "GPU 1 memory query failed (rc=$?)"; return 1;
+  }
+  pids=$(timeout -k 5 20 nvidia-smi -i 1 --query-compute-apps=pid --format=csv,noheader,nounits) || {
+    echo "GPU 1 compute query failed (rc=$?)"; return 1;
+  }
+  used="${used//[[:space:]]/}"
+  [[ -z "${pids//[[:space:]]/}" ]] || { echo "GPU 1 compute PID(s): $pids"; return 1; }
+  [[ "$used" =~ ^[0-9]+$ ]] && (( 10#$used <= 1000 )) || {
+    echo "GPU 1 memory busy or unreadable: $used MiB"; return 1;
+  }
+  echo "$(date -Is) GPU 1 idle ($used MiB, no compute PIDs)"
 }
 
 # Explicit allowlist: never schedule Van F0, even if its eval marker is missing.
@@ -88,7 +129,7 @@ for task in van:arm3_method_b_3dgs ped:arm0_hard_mean ped:arm3_method_b_3dgs; do
   done_file="$root/$arm/.eval_done"
   if [[ -f "$done_file" ]]; then echo "$task already complete"; continue; fi
   echo "$(date -Is) waiting for GPU 1 ($CUDA_VISIBLE_DEVICES) before $task"
-  until idle && sleep 30 && idle; do sleep 120; done
+  until idle && sleep 30 && idle; do echo "$(date -Is) retry in 120s"; sleep 120; done
   if [[ -f "$done_file" ]]; then echo "$task completed while waiting"; continue; fi
   log="$logs/${cat}fix_gpu1_${arm}_$(date +%Y%m%d_%H%M%S)_$$.log"
   bash scripts/_van_fix_worker.sh 1 "$cat" "$arm" >"$log" 2>&1 &
